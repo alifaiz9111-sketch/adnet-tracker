@@ -383,36 +383,7 @@ def render_overview(user):
                             st.info(f"Deletion request rejected for Job #{dj.get('job_no')}.")
                             st.rerun()
 
-    st.markdown("---")
-    st.markdown("#### 🛠️ Active Jobs Management & Deadline Extensions")
-
-    active_jobs = [j for j in all_jobs if j.get("current_stage") != "SETTLED"]
-    if not active_jobs:
-        st.info("No active jobs requiring administrative management.")
-        return
-
-    for job in active_jobs:
-        with st.container(border=True):
-            c1, c2, c3 = st.columns([2, 2, 1])
-            with c1:
-                st.markdown(f"**Job #{job.get('job_no')} - {job.get('client_name')}**")
-                st.caption(f"Stage: `{job.get('current_stage')}` | Due: `{job.get('due_date')}`")
-            with c2:
-                with st.popover("📅 Extend Target Delivery Date"):
-                    new_due = st.date_input("New Target Date", key=f"due_{job['job_id']}")
-                    ext_reason = st.text_input("Extension Reason", key=f"ext_{job['job_id']}")
-                    if st.button("Save New Date", key=f"btn_due_{job['job_id']}", type="primary"):
-                        extend_job_deadline(job["job_id"], user["user_id"], new_due, ext_reason)
-                        st.success("Target delivery date updated.")
-                        st.rerun()
-            with c3:
-                if user.get("account_type") in ["SUPER_ADMIN", "CEO"]:
-                    with st.popover("🗑️ Cascading Delete"):
-                        st.warning("Permanently delete this entire jobsheet and all child records?")
-                        if st.button("Confirm Delete", key=f"del_{job['job_id']}", type="primary"):
-                            delete_job_sheet(job["job_id"])
-                            st.success("Jobsheet deleted.")
-                            st.rerun()
+    return
 
 
 def render_user_management(user):
