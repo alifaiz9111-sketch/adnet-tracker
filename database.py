@@ -1,5 +1,5 @@
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 import pytz
 import streamlit as st
 from supabase import create_client, Client
@@ -75,7 +75,6 @@ def authenticate_user(username, password):
 def update_user_password(user_id, old_password, new_password):
     """Allows an active user to change their password after verifying their old password."""
     try:
-        # Verify old password
         res = (
             supabase.table("users")
             .select("user_id")
@@ -86,7 +85,6 @@ def update_user_password(user_id, old_password, new_password):
         if not res.data:
             return False, "Current password does not match."
 
-        # Update to new password
         supabase.table("users").update({
             "password_hash": new_password.strip()
         }).eq("user_id", int(user_id)).execute()
@@ -203,10 +201,9 @@ def delete_vendor(vendor_id):
 def get_next_job_no():
     """Universally fetches the latest job number and generates the next sequential number."""
     try:
-        # Fetch the most recent jobs by descending job_id
         res = supabase.table("jobs").select("job_no, job_id").order("job_id", desc=True).limit(10).execute()
         data = res.data or []
-        
+
         max_num = 1000
         for row in data:
             val = str(row.get("job_no", ""))
@@ -215,7 +212,7 @@ def get_next_job_no():
                 num = int(digits)
                 if num > max_num:
                     max_num = num
-        
+
         return str(max_num + 1)
     except Exception as e:
         print(f"Error fetching next job number: {e}")
@@ -227,7 +224,7 @@ def create_job_sheet(job_payload, items_data):
         res = supabase.table("jobs").insert(job_payload).execute()
         if not res.data:
             return False, "Failed to insert job header."
-        
+
         job_id = res.data[0]["job_id"]
         for idx, item in enumerate(items_data, 1):
             item_payload = {
@@ -285,56 +282,16 @@ def delete_job_sheet(job_id):
     except Exception as e:
         return False, str(e)
 
-def update_user_password(user_id, old_password, new_password):
-    """Allows an active user to change their password after verifying their old password."""
-    try:
-        res = (
-            supabase.table("users")
-            .select("user_id")
-            .eq("user_id", int(user_id))
-            .eq("password_hash", old_password.strip())
-            .execute()
-        )
-        if not res.data:
-            return False, "Current password does not match."
-
-        supabase.table("users").update({
-            "password_hash": new_password.strip()
-        }).eq("user_id", int(user_id)).execute()
-
-        log_audit(user_id, "PASSWORD_CHANGED", "User successfully changed their password.")
-        return True, "Password updated successfully!"
-    except Exception as e:
-        return False, str(e)
-
-
-def update_user_permissions(user_id, account_type, permissions, can_manage_vendors, primary_station=""):
-    """Updates roles, permissions, vendor privileges, and station for an existing staff member."""
-    try:
-        payload = {
-            "account_type": account_type,
-            "permissions": permissions,
-            "can_manage_vendors": can_manage_vendors,
-            "primary_station": primary_station.strip()
-        }
-        supabase.table("users").update(payload).eq("user_id", int(user_id)).execute()
-        return True, "User permissions updated successfully."
-    except Exception as e:
-        return False, str(e)
 
 def update_job_sheet_by_management(job_id, header_payload, line_items):
     """Allows Manager, CEO, and Admin to edit jobsheet header and line items."""
     try:
-        # 1. Update jobs header
         supabase.table("jobs").update(header_payload).eq("job_id", int(job_id)).execute()
-
-        # 2. Replace line items (delete old, insert new)
         supabase.table("job_items").delete().eq("job_id", int(job_id)).execute()
         for it in line_items:
             it["job_id"] = int(job_id)
         if line_items:
             supabase.table("job_items").insert(line_items).execute()
-
         return True, "Jobsheet updated successfully."
     except Exception as e:
         return False, str(e)
@@ -379,11 +336,9 @@ def get_all_designers():
             role = u.get("account_type", "")
             username = (u.get("username") or "").lower()
 
-            # Exclude root admin and CEO/Super Admin accounts
             if role in ["SUPER_ADMIN", "CEO"] or username in ["admin"]:
                 continue
 
-            # Must have Module 2 (Design Desk) assigned
             if "MOD_B" in perms:
                 designers.append(u)
 
@@ -421,7 +376,7 @@ def record_payment_and_release(job_id, user_name, advance_received, balance_rema
     """Records advance/credit terms and releases job to PRODUCTION stage."""
     try:
         payment_status = "CREDIT_APPROVED" if is_credit else ("CLEARED" if balance_remaining <= 0 else "PARTIAL_ADVANCE")
-        
+
         payload = {
             "current_stage": "PRODUCTION",
             "advance_received": float(advance_received),
@@ -435,12 +390,12 @@ def record_payment_and_release(job_id, user_name, advance_received, balance_rema
             "is_returned": False,
             "return_reason": None
         }
-        
+
         supabase.table("jobs").update(payload).eq("job_id", int(job_id)).execute()
-        
+
         audit_note = f"Released to PRODUCTION on Credit terms by {user_name}" if is_credit else f"Advance ₹{advance_received:,.2f} recorded via {payment_mode}. Balance: ₹{balance_remaining:,.2f} by {user_name}"
         log_audit(0, "PAYMENT_CLEARED", f"Job #{job_id}: {audit_note}")
-        
+
         return True, "Payment recorded. Job released to Production Floor!"
     except Exception as e:
         return False, str(e)
@@ -510,14 +465,12 @@ def upload_dispatch_file(uploaded_file, folder_name: str) -> str:
         file_name = f"{folder_name}/{uuid.uuid4().hex}.{file_ext}"
         file_bytes = uploaded_file.getvalue()
 
-        # Upload to Supabase Storage bucket 'dispatch-media'
-        res = supabase.storage.from_("dispatch-media").upload(
+        supabase.storage.from_("dispatch-media").upload(
             file_name,
             file_bytes,
             {"content-type": uploaded_file.type}
         )
 
-        # Retrieve public URL
         public_url = supabase.storage.from_("dispatch-media").get_public_url(file_name)
         return public_url
     except Exception as e:
@@ -525,10 +478,6 @@ def upload_dispatch_file(uploaded_file, folder_name: str) -> str:
         return None
 
 def approve_and_forward_job(job_id: int, user_full_name: str, target_stage: str = None) -> tuple[bool, str, str]:
-    """
-    Approves and routes a job forward based on workflow stage hierarchy:
-    DESIGN -> PAYMENT -> PRODUCTION -> QC -> DISPATCH -> BILLING_REVIEW -> SETTLED
-    """
     try:
         res = supabase.table("jobs").select("job_no, current_stage").eq("job_id", int(job_id)).execute()
         if not res.data:
@@ -570,7 +519,6 @@ def approve_and_forward_job(job_id: int, user_full_name: str, target_stage: str 
         return False, str(e), ""
 
 def bulk_approve_design_jobs(job_ids: list, user_name: str) -> tuple[bool, str]:
-    """Approves multiple design jobs and forwards them to PAYMENT (Accounts Clearance)."""
     try:
         payload = {
             "current_stage": "PAYMENT",
@@ -587,7 +535,6 @@ def bulk_approve_design_jobs(job_ids: list, user_name: str) -> tuple[bool, str]:
 
 
 def bulk_reject_design_jobs(job_ids: list, user_name: str, reason: str) -> tuple[bool, str]:
-    """Flags multiple design jobs with spec discrepancies and returns them to SALES."""
     try:
         payload = {
             "current_stage": "SALES",
@@ -601,3 +548,213 @@ def bulk_reject_design_jobs(job_ids: list, user_name: str, reason: str) -> tuple
         return True, f"{len(job_ids)} job(s) returned to Sales."
     except Exception as e:
         return False, str(e)
+
+
+# =========================================================
+# NEW CEO DASHBOARD & EXPORT HELPER FUNCTIONS
+# =========================================================
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_monthly_revenue():
+    """Returns total revenue (sum of job_items.amount) for the current calendar month."""
+    try:
+        now = datetime.now(IST)
+        year = now.year
+        month = now.month
+        start = datetime(year, month, 1, tzinfo=IST)
+        if month == 12:
+            end = datetime(year + 1, 1, 1, tzinfo=IST) - timedelta(days=1)
+        else:
+            end = datetime(year, month + 1, 1, tzinfo=IST) - timedelta(days=1)
+
+        jobs_res = supabase.table("jobs").select("job_id").gte("created_at", start.isoformat()).lte("created_at", end.isoformat()).execute()
+        job_ids = [row["job_id"] for row in (jobs_res.data or [])]
+        if not job_ids:
+            return 0.0
+
+        items_res = supabase.table("job_items").select("amount").in_("job_id", job_ids).execute()
+        total = sum(float(it.get("amount", 0) or 0) for it in (items_res.data or []))
+        return total
+    except Exception:
+        return 0.0
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_job_count(filter_stage=None, filter_employee=None):
+    """Total count of active jobs (not settled). Optional filters: stage or employee."""
+    try:
+        query = supabase.table("jobs").select("*").neq("current_stage", "SETTLED")
+        if filter_stage and filter_stage != "All":
+            query = query.eq("current_stage", filter_stage)
+        res = query.execute()
+        jobs = res.data or []
+        if filter_employee and filter_employee != "All":
+            jobs = [j for j in jobs if (j.get("assigned_designer") == filter_employee) or (j.get("order_taken_by") == filter_employee)]
+        return len(jobs)
+    except Exception:
+        return 0
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_at_risk_jobs():
+    """Returns active jobs that are due within the next 2 days or are already overdue."""
+    try:
+        now = datetime.now(IST).date()
+        res = supabase.table("jobs").select("*").neq("current_stage", "SETTLED").execute()
+        jobs = res.data or []
+        at_risk = []
+        for j in jobs:
+            due = j.get("due_date")
+            if due:
+                try:
+                    due_date = datetime.strptime(str(due)[:10], "%Y-%m-%d").date()
+                    if (due_date - now).days <= 2:
+                        at_risk.append(j)
+                except Exception:
+                    continue
+        return at_risk
+    except Exception:
+        return []
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_jobs_by_stage():
+    """Returns a dict mapping each stage (module) to the number of pending (active) jobs."""
+    try:
+        res = supabase.table("jobs").select("current_stage").neq("current_stage", "SETTLED").execute()
+        jobs = res.data or []
+        counts = {}
+        for j in jobs:
+            stage = j.get("current_stage")
+            if stage:
+                counts[stage] = counts.get(stage, 0) + 1
+        return counts
+    except Exception:
+        return {}
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_jobs_by_employee():
+    """Returns a dict mapping each employee to the number of pending (active) jobs."""
+    try:
+        res = supabase.table("jobs").select("assigned_designer, order_taken_by").neq("current_stage", "SETTLED").execute()
+        jobs = res.data or []
+        counts = {}
+        for j in jobs:
+            emp = j.get("assigned_designer") or j.get("order_taken_by")
+            if emp and emp != "OPEN_POOL":
+                counts[emp] = counts.get(emp, 0) + 1
+        return counts
+    except Exception:
+        return {}
+
+def get_filtered_jobs(filter_stage=None, filter_employee=None):
+    """Fetches active jobs filtered by stage and/or employee."""
+    try:
+        query = supabase.table("jobs").select("*").neq("current_stage", "SETTLED")
+        if filter_stage and filter_stage != "All":
+            query = query.eq("current_stage", filter_stage)
+        res = query.execute()
+        jobs = res.data or []
+        if filter_employee and filter_employee != "All":
+            jobs = [j for j in jobs if (j.get("assigned_designer") == filter_employee) or (j.get("order_taken_by") == filter_employee)]
+        return jobs
+    except Exception:
+        return []
+
+def export_jobs_csv(filter_stage=None, filter_employee=None):
+    """Generates a CSV string of filtered jobs."""
+    jobs = get_filtered_jobs(filter_stage, filter_employee)
+    if not jobs:
+        return ""
+    rows = []
+    for j in jobs:
+        rows.append({
+            "Job ID": j.get("job_id"),
+            "Job No": j.get("job_no"),
+            "Client Name": j.get("client_name"),
+            "Current Stage": j.get("current_stage"),
+            "Assigned Designer": j.get("assigned_designer"),
+            "Order Taken By": j.get("order_taken_by"),
+            "Due Date": j.get("due_date"),
+            "Created At": str(j.get("created_at", ""))[:10]
+        })
+    import csv, io
+    output = io.StringIO()
+    writer = csv.DictWriter(output, fieldnames=rows[0].keys())
+    writer.writeheader()
+    writer.writerows(rows)
+    return output.getvalue()
+
+def export_jobs_excel(filter_stage=None, filter_employee=None):
+    """Generates an Excel file bytes stream of filtered jobs using pandas."""
+    import pandas as pd, io
+    jobs = get_filtered_jobs(filter_stage, filter_employee)
+    if not jobs:
+        df = pd.DataFrame(columns=["Job ID", "Job No", "Client Name", "Current Stage", "Assigned Designer", "Order Taken By", "Due Date", "Created At"])
+    else:
+        rows = []
+        for j in jobs:
+            rows.append({
+                "Job ID": j.get("job_id"),
+                "Job No": j.get("job_no"),
+                "Client Name": j.get("client_name"),
+                "Current Stage": j.get("current_stage"),
+                "Assigned Designer": j.get("assigned_designer"),
+                "Order Taken By": j.get("order_taken_by"),
+                "Due Date": j.get("due_date"),
+                "Created At": str(j.get("created_at", ""))[:10]
+            })
+        df = pd.DataFrame(rows)
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        df.to_excel(writer, index=False, sheet_name='Jobs Report')
+    return output.getvalue()
+
+def export_jobs_pdf(filter_stage=None, filter_employee=None):
+    """Generates a PDF file bytes stream of filtered jobs using ReportLab or fallback."""
+    import io
+    jobs = get_filtered_jobs(filter_stage, filter_employee)
+    try:
+        from reportlab.lib.pagesizes import letter, landscape
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib import colors
+
+        buffer = io.BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=landscape(letter), rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
+        elements = []
+
+        styles = getSampleStyleSheet()
+        title_style = ParagraphStyle('TitleStyle', parent=styles['Heading1'], fontSize=16, textColor=colors.HexColor('#1e293b'), spaceAfter=15)
+        elements.append(Paragraph("AdNet Operations - Executive Job Report", title_style))
+        elements.append(Spacer(1, 10))
+
+        data = [["Job No", "Client Name", "Stage", "Assigned Designer", "Order Taken By", "Due Date", "Created Date"]]
+        for j in jobs:
+            data.append([
+                str(j.get("job_no", "")),
+                str(j.get("client_name", "")),
+                str(j.get("current_stage", "")),
+                str(j.get("assigned_designer", "N/A")),
+                str(j.get("order_taken_by", "N/A")),
+                str(j.get("due_date", "")),
+                str(j.get("created_at", ""))[:10]
+            ])
+
+        t = Table(data, colWidths=[70, 150, 100, 110, 110, 80, 80])
+        t.setStyle(TableStyle([
+            ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#0284c7')),
+            ('TEXTCOLOR', (0,0), (-1,0), colors.whitesmoke),
+            ('ALIGN', (0,0), (-1,-1), 'LEFT'),
+            ('FONTNAME', (0,0), (-1,0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0,0), (-1,0), 10),
+            ('BOTTOMPADDING', (0,0), (-1,0), 8),
+            ('TOPPADDING', (0,0), (-1,0), 8),
+            ('GRID', (0,0), (-1,-1), 0.5, colors.HexColor('#cbd5e1')),
+            ('ROWBACKGROUNDS', (0,1), (-1,-1), [colors.white, colors.HexColor('#f8fafc')]),
+            ('FONTNAME', (0,1), (-1,-1), 'Helvetica'),
+            ('FONTSIZE', (0,1), (-1,-1), 9),
+        ]))
+        elements.append(t)
+        doc.build(elements)
+        return buffer.getvalue()
+    except Exception as e:
+        txt = f"AdNet Job Report\nTotal Jobs: {len(jobs)}\nGenerated via fallback due to: {e}"
+        return txt.encode('utf-8')

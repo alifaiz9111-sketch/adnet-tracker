@@ -1,50 +1,136 @@
 import streamlit as st
 from database import (
-    supabase, 
-    get_all_users, 
-    create_user, 
-    update_user_status, 
+    supabase,
+    get_all_users,
+    create_user,
+    update_user_status,
     update_user_permissions,
     delete_user,
-    extend_job_deadline, 
+    extend_job_deadline,
     delete_job_sheet,
     get_all_vendors,
     create_vendor,
     update_vendor_status,
     delete_vendor,
-    reject_job_deletion_request
+    reject_job_deletion_request,
+    # NEW CEO DASHBOARD IMPORTS
+    get_monthly_revenue,
+    get_job_count,
+    get_at_risk_jobs,
+    get_jobs_by_stage,
+    get_jobs_by_employee,
+    get_filtered_jobs,
+    export_jobs_csv,
+    export_jobs_excel,
+    export_jobs_pdf
 )
 
 def render_overview(user):
     st.subheader("👑 Executive Overview & Floor KPI Monitor")
-    st.caption("High-level floor throughput and active job controls.")
+    st.caption("High-level floor throughput, revenue analytics, and active job controls.")
 
+    # Fetch metrics using new database helper functions
+    monthly_rev = get_monthly_revenue()
+    remaining_jobs = get_job_count()
+    at_risk_list = get_at_risk_jobs()
+    stage_counts = get_jobs_by_stage()
+    employee_counts = get_jobs_by_employee()
+
+    # --- TOP KPI METRICS ---
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        st.metric("Revenue This Month", f"₹ {monthly_rev:,.2f}")
+    with k2:
+        st.metric("Total Jobs Remaining", remaining_jobs)
+    with k3:
+        st.metric("At-Risk / Overdue", len(at_risk_list), delta="Urgent" if len(at_risk_list) > 0 else "Normal", delta_color="inverse" if len(at_risk_list) > 0 else "normal")
+    with k4:
+        st.metric("Active Modules", len(stage_counts))
+
+    st.markdown("---")
+
+    # --- PENDING BREAKDOWN (MODULES & EMPLOYEES) ---
+    b_col1, b_col2 = st.columns(2)
+    with b_col1:
+        with st.container(border=True):
+            st.markdown("##### 📊 Pending Jobs by Module / Stage")
+            if stage_counts:
+                for stg, cnt in stage_counts.items():
+                    st.markdown(f"- **{stg}**: `{cnt} jobs`")
+            else:
+                st.info("No active module queues.")
+    with b_col2:
+        with st.container(border=True):
+            st.markdown("##### 👥 Pending Jobs by Employee")
+            if employee_counts:
+                for emp, cnt in employee_counts.items():
+                    st.markdown(f"- **{emp}**: `{cnt} jobs`")
+            else:
+                st.info("No active employee assignments.")
+
+    st.markdown("---")
+
+    # --- FILTERABLE JOB LIST & DOWNLOAD EXPORTS ---
+    st.markdown("#### 🔍 Filterable Job List & Exports")
+
+    stage_options = ["All"] + list(stage_counts.keys())
+    employee_options = ["All"] + list(employee_counts.keys())
+
+    f_col1, f_col2, f_col3 = st.columns([2, 2, 2])
+    with f_col1:
+        sel_stage = st.selectbox("Filter by Module / Stage", options=stage_options, key="ceo_filter_stage")
+    with f_col2:
+        sel_emp = st.selectbox("Filter by Employee", options=employee_options, key="ceo_filter_emp")
+    with f_col3:
+        export_fmt = st.selectbox("Export Format", options=["CSV", "Excel", "PDF"], key="ceo_export_fmt")
+
+    filtered_jobs = get_filtered_jobs(
+        filter_stage=sel_stage if sel_stage != "All" else None,
+        filter_employee=sel_emp if sel_emp != "All" else None
+    )
+
+    st.caption(f"Showing **{len(filtered_jobs)}** matching job(s)")
+
+    # Download Button
+    if export_fmt == "CSV":
+        csv_data = export_jobs_csv(sel_stage if sel_stage != "All" else None, sel_emp if sel_emp != "All" else None)
+        st.download_button("📥 Download Filtered Jobs (CSV)", data=csv_data, file_name="adnet_jobs_report.csv", mime="text/csv", use_container_width=True)
+    elif export_fmt == "Excel":
+        excel_data = export_jobs_excel(sel_stage if sel_stage != "All" else None, sel_emp if sel_emp != "All" else None)
+        st.download_button("📥 Download Filtered Jobs (Excel)", data=excel_data, file_name="adnet_jobs_report.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+    elif export_fmt == "PDF":
+        pdf_data = export_jobs_pdf(sel_stage if sel_stage != "All" else None, sel_emp if sel_emp != "All" else None)
+        st.download_button("📥 Download Filtered Jobs (PDF)", data=pdf_data, file_name="adnet_jobs_report.pdf", mime="application/pdf", use_container_width=True)
+
+    # Display Filtered Jobs Table
+    if not filtered_jobs:
+        st.info("No jobs found matching the selected filters.")
+    else:
+        for j in filtered_jobs:
+            with st.container(border=True):
+                rc1, rc2, rc3, rc4 = st.columns([2, 2, 2, 2])
+                with rc1:
+                    st.markdown(f"**Job #{j.get('job_no')}**")
+                    st.caption(f"Client: {j.get('client_name')}")
+                with rc2:
+                    st.markdown(f"Stage: `{j.get('current_stage')}`")
+                    st.caption(f"Due: {j.get('due_date')}")
+                with rc3:
+                    designer = j.get("assigned_designer") or "Unassigned"
+                    st.markdown(f"Designer: `{designer}`")
+                with rc4:
+                    taker = j.get("order_taken_by") or "N/A"
+                    st.markdown(f"Booked By: `{taker}`")
+
+    # --- PENDING DELETION REQUESTS FOR CEO / ADMIN ---
     try:
         jobs_res = supabase.table("jobs").select("*").execute()
         all_jobs = jobs_res.data or []
-        items_res = supabase.table("job_items").select("*").execute()
-        all_items = items_res.data or []
     except Exception:
-        all_jobs, all_items = [], []
+        all_jobs = []
 
-    total_orders = len(all_jobs)
-    active_jobs = [j for j in all_jobs if j.get("current_stage") != "SETTLED"]
-    settled_jobs = [j for j in all_jobs if j.get("current_stage") == "SETTLED"]
-    total_val = sum(float(it.get("amount", 0) or 0) for it in all_items)
-
-    k1, k2, k3, k4 = st.columns(4)
-    with k1:
-        st.metric("Total Jobs Logged", total_orders)
-    with k2:
-        st.metric("Active On Floor", len(active_jobs))
-    with k3:
-        st.metric("Billed & Settled", len(settled_jobs))
-    with k4:
-        st.metric("Pipeline Value", f"₹ {total_val:,.2f}")
-
-    # --- PENDING DELETION REQUESTS FOR CEO / ADMIN ---
     del_requested_jobs = [
-        j for j in all_jobs 
+        j for j in all_jobs
         if (j.get("return_reason") or "").startswith("[DELETION_REQ]")
     ]
 
@@ -77,6 +163,7 @@ def render_overview(user):
     st.markdown("---")
     st.markdown("#### 🛠️ Active Jobs Management & Deadline Extensions")
 
+    active_jobs = [j for j in all_jobs if j.get("current_stage") != "SETTLED"]
     if not active_jobs:
         st.info("No active jobs requiring administrative management.")
         return
@@ -117,7 +204,7 @@ def render_user_management(user):
         current_account_type = user.get("account_type")
 
         display_users = [
-            u for u in users 
+            u for u in users
             if not (current_account_type == "CEO" and u.get("username") == "admin")
         ]
 
@@ -134,7 +221,7 @@ def render_user_management(user):
                         if u.get("email"):
                             st.caption(f"✉️ Email: `{u.get('email')}`")
                         st.caption(f"Role: `{u.get('account_type')}` | Last Login: `{u.get('last_login', 'Never')}`")
-                    
+
                     with c2:
                         st.markdown(f"**Primary Station:** `{u.get('primary_station', 'Unassigned')}`")
                         vendor_badge = "✅ Allowed" if u.get("can_manage_vendors") else "❌ No Access"
@@ -151,14 +238,14 @@ def render_user_management(user):
 
                             with st.popover("✏️ Edit Role & Modules", use_container_width=True):
                                 st.markdown(f"**Modify Access for @{u.get('username')}**")
-                                
+
                                 cur_perms = u.get("permissions") or []
                                 cur_station = u.get("primary_station") or ""
                                 cur_role = u.get("account_type", "STAFF")
-                                
+
                                 edit_station = st.text_input("Primary Station", value=cur_station, key=f"e_st_{u['user_id']}")
                                 edit_can_vendor = st.checkbox("Can Manage / Assign Vendors?", value=bool(u.get("can_manage_vendors")), key=f"e_v_{u['user_id']}")
-                                
+
                                 st.markdown("##### Assigned Workstations & Permissions")
                                 e_mod_a = st.checkbox("📝 Sales & Intake (Module 1)", value=("MOD_A" in cur_perms), key=f"e_ma_{u['user_id']}")
                                 e_can_edit = st.checkbox("✏️ Allow Editing Existing Jobsheets", value=("CAN_EDIT_JOBS" in cur_perms), key=f"e_cej_{u['user_id']}")
@@ -168,7 +255,7 @@ def render_user_management(user):
                                 e_mod_e = st.checkbox("🔍 Quality Check - QC (Module 5)", value=("MOD_E" in cur_perms), key=f"e_me_{u['user_id']}")
                                 e_mod_f = st.checkbox("🚚 Dispatch & Delivery (Module 6)", value=("MOD_F" in cur_perms), key=f"e_mf_{u['user_id']}")
                                 e_mod_g = st.checkbox("🧾 Billing & Settlement (Module 7)", value=("MOD_G" in cur_perms), key=f"e_mg_{u['user_id']}")
-                                
+
                                 st.markdown("##### Role Elevation")
                                 e_is_manager = st.checkbox("👔 Floor Manager Role", value=(cur_role == "MANAGER"), key=f"e_mgr_{u['user_id']}")
                                 e_is_admin = st.checkbox("👑 Executive Access", value=(cur_role in ["SUPER_ADMIN", "CEO"]), key=f"e_adm_{u['user_id']}")
