@@ -415,20 +415,47 @@ def render(user):
         return
 
     # --- TABLE HEADER ---
-    st.markdown("""
-        <div class="adnet-table-header" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin-bottom: 8px;">
-            <div style="display: grid; grid-template-columns: 0.4fr 1.2fr 1fr 1.8fr 1.6fr 1.1fr 1.2fr 1.7fr; align-items: center; gap: 8px;">
-                <div class="tbl-cell-header">&nbsp;</div>
-                <div class="tbl-cell-header">Job No.</div>
-                <div class="tbl-cell-header">Date</div>
-                <div class="tbl-cell-header">Client</div>
-                <div class="tbl-cell-header">Contact</div>
-                <div class="tbl-cell-header">Delivery Date</div>
-                <div class="tbl-cell-header" style="text-align: right;">Total Value</div>
-                <div class="tbl-cell-header" style="text-align: center;">Action</div>
-            </div>
-        </div>
-    """, unsafe_allow_html=True)
+    # --- TABLE HEADER WITH SELECT ALL CHECKBOX ---
+    page_jids = [j["job_id"] for j in page_records]
+    all_page_selected = bool(page_jids) and all(
+        st.session_state.get(f"dsp_chk_{jid}", False) for jid in page_jids
+    )
+    st.session_state["dsp_select_all"] = all_page_selected
+
+    def _on_dsp_select_all_change(target_jids=page_jids):
+        _clear_active_modals()
+        checked = bool(st.session_state.get("dsp_select_all", False))
+        for jid_item in target_jids:
+            st.session_state[f"dsp_chk_{jid_item}"] = checked
+
+    with st.container(border=True):
+        h_chk, h_no, h_date, h_client, h_contact, h_due, h_val, h_act = st.columns(
+            [0.4, 1.2, 1, 1.8, 1.6, 1.1, 1.2, 1.7],
+            vertical_alignment="center",
+        )
+        with h_chk:
+            st.checkbox(
+                "Select All",
+                key="dsp_select_all",
+                label_visibility="collapsed",
+                help="Select or deselect all jobs on this page",
+                on_change=_on_dsp_select_all_change,
+                args=(page_jids,),
+            )
+        with h_no:
+            st.markdown('<div class="tbl-cell-header">Job No.</div>', unsafe_allow_html=True)
+        with h_date:
+            st.markdown('<div class="tbl-cell-header">Date</div>', unsafe_allow_html=True)
+        with h_client:
+            st.markdown('<div class="tbl-cell-header">Client</div>', unsafe_allow_html=True)
+        with h_contact:
+            st.markdown('<div class="tbl-cell-header">Contact</div>', unsafe_allow_html=True)
+        with h_due:
+            st.markdown('<div class="tbl-cell-header">Delivery Date</div>', unsafe_allow_html=True)
+        with h_val:
+            st.markdown('<div class="tbl-cell-header" style="text-align: right;">Total Value</div>', unsafe_allow_html=True)
+        with h_act:
+            st.markdown('<div class="tbl-cell-header" style="text-align: center;">Action</div>', unsafe_allow_html=True)
 
     def _open_view_modal(target_jid):
         st.session_state["view_dsp_job_id"] = target_jid
