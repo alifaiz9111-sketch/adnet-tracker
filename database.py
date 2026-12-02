@@ -861,4 +861,3 @@ def export_jobs_pdf(filter_stage=None, filter_employee=None):
     except Exception as e:
         txt = f"AdNet Job Report\nTotal Jobs: {len(jobs)}\nGenerated via fallback due to: {e}"
         return txt.encode("utf-8")
-```[cite: 11]
