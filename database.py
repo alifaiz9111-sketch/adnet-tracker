@@ -126,6 +126,7 @@ def create_user(username, password, full_name, account_type, permissions, emp_co
     except Exception as e:
         return False, str(e)
 
+
 def update_user_status(user_id, is_active):
     try:
         supabase.table("users").update({"is_active": is_active}).eq("user_id", int(user_id)).execute()
@@ -319,6 +320,7 @@ def reject_job_deletion_request(job_id):
     except Exception as e:
         return False, str(e)
 
+
 def get_all_designers():
     """Fetches ONLY active staff members who are designated designers (have MOD_B permission). Excludes Admin and CEO accounts."""
     try:
@@ -399,6 +401,7 @@ def record_payment_and_release(job_id, user_name, advance_received, balance_rema
         return True, "Payment recorded. Job released to Production Floor!"
     except Exception as e:
         return False, str(e)
+
 
 @st.cache_data(ttl=15, show_spinner=False)
 def get_station_pending_counts():
@@ -518,6 +521,7 @@ def approve_and_forward_job(job_id: int, user_full_name: str, target_stage: str 
     except Exception as e:
         return False, str(e), ""
 
+
 def bulk_approve_design_jobs(job_ids: list, user_name: str) -> tuple[bool, str]:
     try:
         payload = {
@@ -551,7 +555,7 @@ def bulk_reject_design_jobs(job_ids: list, user_name: str, reason: str) -> tuple
 
 
 # =========================================================
-# NEW CEO DASHBOARD & EXPORT HELPER FUNCTIONS
+# CEO DASHBOARD HELPER FUNCTIONS
 # =========================================================
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -578,9 +582,10 @@ def get_monthly_revenue():
     except Exception:
         return 0.0
 
+
 @st.cache_data(ttl=60, show_spinner=False)
 def get_job_count(filter_stage=None, filter_employee=None):
-    """Total count of active jobs (not settled). Optional filters: stage or employee."""
+    """Total count of active jobs (not settled). Optional filters: stage or assigned designer."""
     try:
         query = supabase.table("jobs").select("*").neq("current_stage", "SETTLED")
         if filter_stage and filter_stage != "All":
@@ -588,10 +593,11 @@ def get_job_count(filter_stage=None, filter_employee=None):
         res = query.execute()
         jobs = res.data or []
         if filter_employee and filter_employee != "All":
-            jobs = [j for j in jobs if (j.get("assigned_designer") == filter_employee) or (j.get("order_taken_by") == filter_employee)]
+            jobs = [j for j in jobs if j.get("assigned_designer") == filter_employee]
         return len(jobs)
     except Exception:
         return 0
+
 
 @st.cache_data(ttl=60, show_spinner=False)
 def get_at_risk_jobs():
@@ -614,9 +620,10 @@ def get_at_risk_jobs():
     except Exception:
         return []
 
+
 @st.cache_data(ttl=60, show_spinner=False)
 def get_jobs_by_stage():
-    """Returns a dict mapping each stage (module) to the number of pending (active) jobs."""
+    """Returns a dict mapping each stage (module) to the number of pending jobs."""
     try:
         res = supabase.table("jobs").select("current_stage").neq("current_stage", "SETTLED").execute()
         jobs = res.data or []
@@ -629,15 +636,16 @@ def get_jobs_by_stage():
     except Exception:
         return {}
 
+# NEW: only count assigned_designer, not order_taken_by
 @st.cache_data(ttl=60, show_spinner=False)
 def get_jobs_by_employee():
-    """Returns a dict mapping each employee to the number of pending (active) jobs."""
+    """Returns a dict mapping each assigned employee to the number of pending jobs."""
     try:
-        res = supabase.table("jobs").select("assigned_designer, order_taken_by").neq("current_stage", "SETTLED").execute()
+        res = supabase.table("jobs").select("assigned_designer").neq("current_stage", "SETTLED").execute()
         jobs = res.data or []
         counts = {}
         for j in jobs:
-            emp = j.get("assigned_designer") or j.get("order_taken_by")
+            emp = j.get("assigned_designer")
             if emp and emp != "OPEN_POOL":
                 counts[emp] = counts.get(emp, 0) + 1
         return counts
@@ -645,7 +653,7 @@ def get_jobs_by_employee():
         return {}
 
 def get_filtered_jobs(filter_stage=None, filter_employee=None):
-    """Fetches active jobs filtered by stage and/or employee."""
+    """Fetches active jobs filtered by stage and/or assigned designer (not order taker)."""
     try:
         query = supabase.table("jobs").select("*").neq("current_stage", "SETTLED")
         if filter_stage and filter_stage != "All":
@@ -653,13 +661,13 @@ def get_filtered_jobs(filter_stage=None, filter_employee=None):
         res = query.execute()
         jobs = res.data or []
         if filter_employee and filter_employee != "All":
-            jobs = [j for j in jobs if (j.get("assigned_designer") == filter_employee) or (j.get("order_taken_by") == filter_employee)]
+            jobs = [j for j in jobs if j.get("assigned_designer") == filter_employee]
         return jobs
     except Exception:
         return []
 
 def export_jobs_csv(filter_stage=None, filter_employee=None):
-    """Generates a CSV string of filtered jobs."""
+    """Generates a CSV string of the filtered jobs."""
     jobs = get_filtered_jobs(filter_stage, filter_employee)
     if not jobs:
         return ""
@@ -683,7 +691,7 @@ def export_jobs_csv(filter_stage=None, filter_employee=None):
     return output.getvalue()
 
 def export_jobs_excel(filter_stage=None, filter_employee=None):
-    """Generates an Excel file bytes stream of filtered jobs using pandas."""
+    """Generates an Excel file (ExcelWriter) of the filtered jobs using pandas."""
     import pandas as pd, io
     jobs = get_filtered_jobs(filter_stage, filter_employee)
     if not jobs:
@@ -700,7 +708,6 @@ def export_jobs_excel(filter_stage=None, filter_employee=None):
                 "Order Taken By": j.get("order_taken_by"),
                 "Due Date": j.get("due_date"),
                 "Created At": str(j.get("created_at", ""))[:10]
-            })
         df = pd.DataFrame(rows)
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
@@ -708,7 +715,7 @@ def export_jobs_excel(filter_stage=None, filter_employee=None):
     return output.getvalue()
 
 def export_jobs_pdf(filter_stage=None, filter_employee=None):
-    """Generates a PDF file bytes stream of filtered jobs using ReportLab or fallback."""
+    """Generates a PDF file of the filtered jobs using ReportLab or fallback."""
     import io
     jobs = get_filtered_jobs(filter_stage, filter_employee)
     try:
@@ -726,7 +733,7 @@ def export_jobs_pdf(filter_stage=None, filter_employee=None):
         elements.append(Paragraph("AdNet Operations - Executive Job Report", title_style))
         elements.append(Spacer(1, 10))
 
-        data = [["Job No", "Client Name", "Stage", "Assigned Designer", "Order Taken By", "Due Date", "Created Date"]]
+        data = [["Job No", "Client Name", "Stage", "Designer", "Employee", "Due Date", "Created At"]]
         for j in jobs:
             data.append([
                 str(j.get("job_no", "")),
@@ -751,9 +758,8 @@ def export_jobs_pdf(filter_stage=None, filter_employee=None):
             ('ROWBACKGROUNDS', (0,1), (-1,-1), [colors.white, colors.HexColor('#f8fafc')]),
             ('FONTNAME', (0,1), (-1,-1), 'Helvetica'),
             ('FONTSIZE', (0,1), (-1,-1), 9),
-        ]))
-        elements.append(t)
-        doc.build(elements)
+        ])
+        doc.build([table])
         return buffer.getvalue()
     except Exception as e:
         txt = f"AdNet Job Report\nTotal Jobs: {len(jobs)}\nGenerated via fallback due to: {e}"
