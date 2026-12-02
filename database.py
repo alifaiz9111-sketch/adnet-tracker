@@ -1,6 +1,6 @@
-import os
 import csv
 import io
+import os
 import uuid
 from datetime import datetime, timedelta
 import pandas as pd
@@ -24,7 +24,6 @@ try:
 except Exception:
     pass
 
-# Environment variable fallbacks
 if not SUPABASE_URL:
     SUPABASE_URL = os.getenv("SUPABASE_URL", "https://ddyeogqnfrlzqerwlqjr.supabase.co")
 if not SUPABASE_KEY:
@@ -35,20 +34,21 @@ if not SUPABASE_KEY:
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-EMPLOYEE_INCLUDED_STAGES = {"PAYMENT", "BILLING_REVIEW", "BILLING", "SETTLED"}
+# Group 1: Job Intake (used only for this month's job count and total amount)
+# Group 2: Design through CA Audit (used for listing, filtering, and sorting stage jobs)
+GROUP2_STAGES = [
+    "DESIGN",
+    "PAYMENT",
+    "PRODUCTION",
+    "QC",
+    "DISPATCH",
+    "BILLING_REVIEW",
+    "BILLING",
+    "CA_AUDIT",
+    "SETTLED",
+]
 
-
-def _job_matches_employee(job: dict, employee_name: str) -> bool:
-    if not employee_name or employee_name == "All":
-        return True
-    stage = (job.get("current_stage") or "").upper()
-    if stage not in EMPLOYEE_INCLUDED_STAGES:
-        return False
-    if stage == "PAYMENT":
-        return (job.get("accounts_cleared_by") or "") == employee_name
-    if stage in {"BILLING_REVIEW", "BILLING", "SETTLED"}:
-        return (job.get("invoice_uploaded_by") or "") == employee_name
-    return False
+GROUP2_ACTIVE_STAGES = [s for s in GROUP2_STAGES if s != "SETTLED"]
 
 
 # --- AUDIT & AUTHENTICATION ---
@@ -461,27 +461,29 @@ def record_payment_and_release(
 
 @st.cache_data(ttl=15, show_spinner=False)
 def get_station_pending_counts():
-    """Counts pending active jobs with a 15-second cache to prevent memory bloat."""
+    """Counts pending active jobs in Group 2 stages."""
     counts = {
         "DESIGN": 0,
         "PAYMENT": 0,
         "PRODUCTION": 0,
         "QC": 0,
         "DISPATCH": 0,
+        "BILLING_REVIEW": 0,
         "BILLING": 0,
+        "CA_AUDIT": 0,
         "DELETION_REQS": 0,
     }
     try:
         res = (
             supabase.table("jobs")
             .select("current_stage, return_reason")
-            .neq("current_stage", "SETTLED")
+            .in_("current_stage", GROUP2_ACTIVE_STAGES)
             .limit(200)
             .execute()
         )
         jobs = res.data or []
         for j in jobs:
-            stg = j.get("current_stage")
+            stg = (j.get("current_stage") or "").upper()
             if (j.get("return_reason") or "").startswith("[DELETION_REQ]"):
                 counts["DELETION_REQS"] += 1
             if stg in counts:
@@ -554,6 +556,7 @@ def approve_and_forward_job(job_id: int, user_full_name: str, target_stage: str 
             "QC",
             "DISPATCH",
             "BILLING_REVIEW",
+            "CA_AUDIT",
             "SETTLED",
         ]
 
@@ -598,7 +601,7 @@ def bulk_approve_design_jobs(job_ids: list, user_name: str) -> tuple[bool, str]:
 def bulk_reject_design_jobs(job_ids: list, user_name: str, reason: str) -> tuple[bool, str]:
     try:
         payload = {
-            "current_stage": "SALES",
+            "current_stage": "DESIGN",
             "is_returned": True,
             "returned_by": f"Design Desk ({user_name})",
             "return_reason": f"[SPEC_ISSUE] {reason.strip()}",
@@ -612,64 +615,156 @@ def bulk_reject_design_jobs(job_ids: list, user_name: str, reason: str) -> tuple
 
 
 # =========================================================
-# CEO DASHBOARD & EXPORT HELPER FUNCTIONS
+# GROUP 1 (JOB INTAKE): MONTHLY COUNT & TOTAL AMOUNT ONLY
 # =========================================================
+
+def _current_month_bounds():
+    now = datetime.now(IST)
+    start = datetime(now.year, now.month, 1, tzinfo=IST)
+    if now.month == 12:
+        end = datetime(now.year + 1, 1, 1, tzinfo=IST) - timedelta(seconds=1)
+    else:
+        end = datetime(now.year, now.month + 1, 1, tzinfo=IST) - timedelta(seconds=1)
+    return start.isoformat(), end.isoformat()
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_monthly_intake_summary():
+    """Group 1 only: returns (job_count, total_amount) created in the current calendar month."""
+    try:
+        start_iso, end_iso = _current_month_bounds()
+        jobs_res = (
+            supabase.table("jobs")
+            .select("job_id")
+            .gte("created_at", start_iso)
+            .lte("created_at", end_iso)
+            .execute()
+        )
+        job_ids = [row["job_id"] for row in (jobs_res.data or [])]
+        if not job_ids:
+            return 0, 0.0
+
+        items_res = supabase.table("job_items").select("amount").in_("job_id", job_ids).execute()
+        total_amount = sum(float(it.get("amount", 0) or 0) for it in (items_res.data or []))
+        return len(job_ids), total_amount
+    except Exception:
+        return 0, 0.0
+
 
 @st.cache_data(ttl=60, show_spinner=False)
 def get_monthly_revenue():
-    """Returns total revenue (sum of job_items.amount) for the current calendar month."""
-    try:
-        now = datetime.now(IST)
-        year = now.year
-        month = now.month
-        start = datetime(year, month, 1, tzinfo=IST)
-        if month == 12:
-            end = datetime(year + 1, 1, 1, tzinfo=IST) - timedelta(days=1)
-        else:
-            end = datetime(year, month + 1, 1, tzinfo=IST) - timedelta(days=1)
-
-        jobs_res = supabase.table("jobs").select("job_id").gte("created_at", start.isoformat()).lte("created_at", end.isoformat()).execute()
-        job_ids = [row["job_id"] for row in (jobs_res.data or [])]
-        if not job_ids:
-            return 0.0
-
-        items_res = supabase.table("job_items").select("amount").in_("job_id", job_ids).execute()
-        total = sum(float(it.get("amount", 0) or 0) for it in (items_res.data or []))
-        return total
-    except Exception:
-        return 0.0
+    """Group 1 only: returns total jobsheet amount for the current calendar month."""
+    _, total_amount = get_monthly_intake_summary()
+    return total_amount
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def get_job_count(filter_stage=None, filter_employee=None):
-    """Total count of active jobs (not settled). Optional filters: stage or employee (Accounts & Billing only)."""
+def get_monthly_job_count():
+    """Group 1 only: returns total number of jobs created in the current calendar month."""
+    job_count, _ = get_monthly_intake_summary()
+    return job_count
+
+
+# =========================================================
+# GROUP 2 (DESIGN TO CA_AUDIT): LIST, FILTER & SORT
+# =========================================================
+
+def _sort_group2_jobs(jobs: list, sort_by: str = None) -> list:
+    if sort_by == "due_date_asc":
+        return sorted(jobs, key=lambda x: str(x.get("due_date") or "9999-12-31"))
+    if sort_by == "due_date_desc":
+        return sorted(jobs, key=lambda x: str(x.get("due_date") or "0000-01-01"), reverse=True)
+    if sort_by == "client_asc":
+        return sorted(jobs, key=lambda x: str(x.get("client_name") or "").lower())
+    if sort_by == "job_no_asc":
+        return sorted(jobs, key=lambda x: int(x.get("job_id") or 0))
+    return sorted(jobs, key=lambda x: int(x.get("job_id") or 0), reverse=True)
+
+
+def get_filtered_jobs(filter_stage=None, filter_employee=None, sort_by=None):
+    """Group 2 only: lists, filters, and sorts jobs across stages from DESIGN to CA_AUDIT."""
     try:
-        query = supabase.table("jobs").select("*").neq("current_stage", "SETTLED")
+        query = (
+            supabase.table("jobs")
+            .select("*")
+            .in_("current_stage", GROUP2_ACTIVE_STAGES)
+        )
         if filter_stage and filter_stage != "All":
             query = query.eq("current_stage", filter_stage)
         res = query.execute()
         jobs = res.data or []
         if filter_employee and filter_employee != "All":
-            jobs = [j for j in jobs if _job_matches_employee(j, filter_employee)]
-        return len(jobs)
+            jobs = [
+                j for j in jobs
+                if j.get("assigned_designer") == filter_employee
+                or j.get("accounts_cleared_by") == filter_employee
+                or j.get("invoice_uploaded_by") == filter_employee
+            ]
+        return _sort_group2_jobs(jobs, sort_by=sort_by)
     except Exception:
-        return 0
+        return []
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_job_count(filter_stage=None, filter_employee=None):
+    """Group 2 only: count of active jobs in Group 2 stages."""
+    return len(get_filtered_jobs(filter_stage=filter_stage, filter_employee=filter_employee))
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_jobs_by_stage():
+    """Group 2 only: returns job count per stage from DESIGN through CA_AUDIT."""
+    counts = {s: 0 for s in GROUP2_ACTIVE_STAGES}
+    try:
+        res = (
+            supabase.table("jobs")
+            .select("current_stage")
+            .in_("current_stage", GROUP2_ACTIVE_STAGES)
+            .execute()
+        )
+        for j in (res.data or []):
+            stage = (j.get("current_stage") or "").upper()
+            if stage in counts:
+                counts[stage] += 1
+        return counts
+    except Exception:
+        return counts
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_jobs_by_employee():
+    """Group 2 only: returns job count per assignee in Group 2 stages."""
+    try:
+        res = (
+            supabase.table("jobs")
+            .select("assigned_designer, accounts_cleared_by, invoice_uploaded_by")
+            .in_("current_stage", GROUP2_ACTIVE_STAGES)
+            .execute()
+        )
+        counts = {}
+        for j in (res.data or []):
+            for field in ("assigned_designer", "accounts_cleared_by", "invoice_uploaded_by"):
+                emp = j.get(field)
+                if emp and emp != "OPEN_POOL":
+                    counts[emp] = counts.get(emp, 0) + 1
+        return counts
+    except Exception:
+        return {}
 
 
 @st.cache_data(ttl=60, show_spinner=False)
 def get_at_risk_jobs():
-    """Returns active jobs that are due within the next 2 days or are already overdue."""
+    """Group 2 only: returns active Group 2 jobs due within 2 days or overdue."""
     try:
-        now = datetime.now(IST).date()
-        res = supabase.table("jobs").select("*").neq("current_stage", "SETTLED").execute()
-        jobs = res.data or []
+        today = datetime.now(IST).date()
+        jobs = get_filtered_jobs(sort_by="due_date_asc")
         at_risk = []
         for j in jobs:
             due = j.get("due_date")
             if due:
                 try:
                     due_date = datetime.strptime(str(due)[:10], "%Y-%m-%d").date()
-                    if (due_date - now).days <= 2:
+                    if (due_date - today).days <= 2:
                         at_risk.append(j)
                 except Exception:
                     continue
@@ -678,84 +773,23 @@ def get_at_risk_jobs():
         return []
 
 
-@st.cache_data(ttl=60, show_spinner=False)
-def get_jobs_by_stage():
-    """Returns a dict mapping each stage (module) to the number of pending (active) jobs."""
-    try:
-        res = supabase.table("jobs").select("current_stage").neq("current_stage", "SETTLED").execute()
-        jobs = res.data or []
-        counts = {}
-        for j in jobs:
-            stage = j.get("current_stage")
-            if stage:
-                counts[stage] = counts.get(stage, 0) + 1
-        return counts
-    except Exception:
-        return {}
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def get_jobs_by_employee():
-    """
-    Returns a dict mapping each employee to job counts sorted/counted strictly from
-    Accounts & Advance (Module 3 / PAYMENT) and Billing & Settlement (Module 7 / BILLING_REVIEW, BILLING, SETTLED).
-    Excludes Sales & Intake (Module 1 / order_taken_by) and job sheet editing actions.
-    """
-    try:
-        res = (
-            supabase.table("jobs")
-            .select("current_stage, accounts_cleared_by, invoice_uploaded_by")
-            .in_("current_stage", list(EMPLOYEE_INCLUDED_STAGES))
-            .execute()
-        )
-        jobs = res.data or []
-        counts = {}
-        for j in jobs:
-            stage = (j.get("current_stage") or "").upper()
-            emp = None
-            if stage == "PAYMENT":
-                emp = j.get("accounts_cleared_by")
-            elif stage in {"BILLING_REVIEW", "BILLING", "SETTLED"}:
-                emp = j.get("invoice_uploaded_by")
-            if emp:
-                counts[emp] = counts.get(emp, 0) + 1
-        return counts
-    except Exception:
-        return {}
-
-
-def get_filtered_jobs(filter_stage=None, filter_employee=None):
-    """Fetches active jobs filtered by stage and/or employee (Accounts & Billing only)."""
-    try:
-        query = supabase.table("jobs").select("*").neq("current_stage", "SETTLED")
-        if filter_stage and filter_stage != "All":
-            query = query.eq("current_stage", filter_stage)
-        res = query.execute()
-        jobs = res.data or []
-        if filter_employee and filter_employee != "All":
-            jobs = [j for j in jobs if _job_matches_employee(j, filter_employee)]
-        return jobs
-    except Exception:
-        return []
-
-
-def export_jobs_csv(filter_stage=None, filter_employee=None):
-    """Generates a CSV string of filtered jobs."""
-    jobs = get_filtered_jobs(filter_stage, filter_employee)
+def export_jobs_csv(filter_stage=None, filter_employee=None, sort_by=None):
+    """Generates a CSV string of Group 2 filtered/sorted jobs."""
+    jobs = get_filtered_jobs(filter_stage, filter_employee, sort_by=sort_by)
     if not jobs:
         return ""
-    rows = []
-    for j in jobs:
-        rows.append({
+    rows = [
+        {
             "Job ID": j.get("job_id"),
             "Job No": j.get("job_no"),
             "Client Name": j.get("client_name"),
             "Current Stage": j.get("current_stage"),
-            "Accounts Cleared By": j.get("accounts_cleared_by"),
-            "Invoice Uploaded By": j.get("invoice_uploaded_by"),
+            "Assigned Designer": j.get("assigned_designer"),
             "Due Date": j.get("due_date"),
             "Created At": str(j.get("created_at", ""))[:10],
-        })
+        }
+        for j in jobs
+    ]
     output = io.StringIO()
     writer = csv.DictWriter(output, fieldnames=rows[0].keys())
     writer.writeheader()
@@ -763,49 +797,39 @@ def export_jobs_csv(filter_stage=None, filter_employee=None):
     return output.getvalue()
 
 
-def export_jobs_excel(filter_stage=None, filter_employee=None):
-    """Generates an Excel file bytes stream of filtered jobs using pandas."""
-    jobs = get_filtered_jobs(filter_stage, filter_employee)
-    cols = [
-        "Job ID",
-        "Job No",
-        "Client Name",
-        "Current Stage",
-        "Accounts Cleared By",
-        "Invoice Uploaded By",
-        "Due Date",
-        "Created At",
-    ]
+def export_jobs_excel(filter_stage=None, filter_employee=None, sort_by=None):
+    """Generates an Excel file bytes stream of Group 2 filtered/sorted jobs."""
+    jobs = get_filtered_jobs(filter_stage, filter_employee, sort_by=sort_by)
+    cols = ["Job ID", "Job No", "Client Name", "Current Stage", "Assigned Designer", "Due Date", "Created At"]
     if not jobs:
         df = pd.DataFrame(columns=cols)
     else:
-        rows = []
-        for j in jobs:
-            rows.append({
+        df = pd.DataFrame([
+            {
                 "Job ID": j.get("job_id"),
                 "Job No": j.get("job_no"),
                 "Client Name": j.get("client_name"),
                 "Current Stage": j.get("current_stage"),
-                "Accounts Cleared By": j.get("accounts_cleared_by"),
-                "Invoice Uploaded By": j.get("invoice_uploaded_by"),
+                "Assigned Designer": j.get("assigned_designer"),
                 "Due Date": j.get("due_date"),
                 "Created At": str(j.get("created_at", ""))[:10],
-            })
-        df = pd.DataFrame(rows)
+            }
+            for j in jobs
+        ])
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         df.to_excel(writer, index=False, sheet_name="Jobs Report")
     return output.getvalue()
 
 
-def export_jobs_pdf(filter_stage=None, filter_employee=None):
-    """Generates a PDF file bytes stream of filtered jobs using ReportLab or fallback."""
-    jobs = get_filtered_jobs(filter_stage, filter_employee)
+def export_jobs_pdf(filter_stage=None, filter_employee=None, sort_by=None):
+    """Generates a PDF file bytes stream of Group 2 filtered/sorted jobs."""
+    jobs = get_filtered_jobs(filter_stage, filter_employee, sort_by=sort_by)
     try:
-        from reportlab.lib.pagesizes import letter, landscape
-        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib import colors
+        from reportlab.lib.pagesizes import landscape, letter
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -829,19 +853,18 @@ def export_jobs_pdf(filter_stage=None, filter_employee=None):
         elements.append(Paragraph("AdNet Operations - Executive Job Report", title_style))
         elements.append(Spacer(1, 10))
 
-        data = [["Job No", "Client Name", "Stage", "Accounts By", "Billing By", "Due Date", "Created Date"]]
+        data = [["Job No", "Client Name", "Stage", "Assigned Designer", "Due Date", "Created Date"]]
         for j in jobs:
             data.append([
                 str(j.get("job_no", "")),
                 str(j.get("client_name", "")),
                 str(j.get("current_stage", "")),
-                str(j.get("accounts_cleared_by") or "N/A"),
-                str(j.get("invoice_uploaded_by") or "N/A"),
+                str(j.get("assigned_designer") or "N/A"),
                 str(j.get("due_date", "")),
                 str(j.get("created_at", ""))[:10],
             ])
 
-        t = Table(data, colWidths=[70, 150, 100, 110, 110, 80, 80])
+        t = Table(data, colWidths=[80, 170, 110, 130, 90, 90])
         t.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0284c7")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
