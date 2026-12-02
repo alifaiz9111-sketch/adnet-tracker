@@ -282,7 +282,7 @@ def render_overview(user):
     # --- TABLE HEADER ---
     st.markdown("""
     <div class="adnet-table-header" style="padding: 10px 14px;">
-        <div style="display: grid; grid-template-columns: 0.3fr 1fr 1fr 2fr 1.8fr 1.1fr 1.1fr 1.7fr; align-items: center; gap: 8px;">
+        <div style="display: grid; grid-template-columns: 0.3fr 1fr 1fr 2fr 1.8fr 1.1fr 1.3fr; align-items: center; gap: 8px;">
             <div class="tbl-cell-header">&nbsp;</div>
             <div class="tbl-cell-header">Job No.</div>
             <div class="tbl-cell-header">Date</div>
@@ -290,7 +290,6 @@ def render_overview(user):
             <div class="tbl-cell-header">Contact</div>
             <div class="tbl-cell-header">Delivery Date</div>
             <div class="tbl-cell-header">Assigned Designer</div>
-            <div class="tbl-cell-header" style="text-align: center;">Action</div>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -314,8 +313,8 @@ def render_overview(user):
             designer = j.get("assigned_designer") or "Unassigned"
             taker = j.get("order_taken_by") or "N/A"
 
-            r_chk, r_no, r_date, r_client, r_contact, r_due, r_designer, r_act = st.columns(
-                [0.3, 1, 1, 2, 1.8, 1.1, 1.3, 1.7],
+            r_chk, r_no, r_date, r_client, r_contact, r_due, r_designer = st.columns(
+                [0.3, 1, 1, 2, 1.8, 1.1, 1.3],
                 vertical_alignment="center",
             )
 
@@ -339,9 +338,6 @@ def render_overview(user):
 
             with r_designer:
                 st.button(designer, key=f"ceo_des_{jid}", type="tertiary", help=designer, on_click=_open_view_modal, args=(jid,))
-
-            with r_act:
-                st.markdown("<div style='padding-top: 10px;'></div>", unsafe_allow_html=True)
 
             st.markdown("<hr style='margin: 4px 0 8px 0; border: none; border-top: 1px solid #edf2f7;' />", unsafe_allow_html=True)
 
