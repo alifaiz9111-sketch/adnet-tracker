@@ -94,13 +94,16 @@ def render_overview(user):
     # Download Button
     if export_fmt == "CSV":
         csv_data = export_jobs_csv(sel_stage if sel_stage != "All" else None, sel_emp if sel_emp != "All" else None)
-        st.download_button("📥 Download Filtered Jobs (CSV)", data=csv_data, file_name="adnet_jobs_report.csv", mime="text/csv", use_container_width=True)
+        if csv_data:
+            st.download_button("📥 Download Filtered Jobs (CSV)", data=csv_data, file_name="adnet_jobs_report.csv", mime="text/csv", use_container_width=True)
     elif export_fmt == "Excel":
         excel_data = export_jobs_excel(sel_stage if sel_stage != "All" else None, sel_emp if sel_emp != "All" else None)
-        st.download_button("📥 Download Filtered Jobs (Excel)", data=excel_data, file_name="adnet_jobs_report.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+        if excel_data:
+            st.download_button("📥 Download Filtered Jobs (Excel)", data=excel_data, file_name="adnet_jobs_report.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
     elif export_fmt == "PDF":
         pdf_data = export_jobs_pdf(sel_stage if sel_stage != "All" else None, sel_emp if sel_emp != "All" else None)
-        st.download_button("📥 Download Filtered Jobs (PDF)", data=pdf_data, file_name="adnet_jobs_report.pdf", mime="application/pdf", use_container_width=True)
+        if pdf_data:
+            st.download_button("📥 Download Filtered Jobs (PDF)", data=pdf_data, file_name="adnet_jobs_report.pdf", mime="application/pdf", use_container_width=True)
 
     # Display Filtered Jobs Table
     if not filtered_jobs:
