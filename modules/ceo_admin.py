@@ -13,23 +13,198 @@ from database import (
     update_vendor_status,
     delete_vendor,
     reject_job_deletion_request,
-    # NEW CEO DASHBOARD IMPORTS
     get_monthly_revenue,
     get_job_count,
     get_at_risk_jobs,
     get_jobs_by_stage,
     get_jobs_by_employee,
     get_filtered_jobs,
+    get_job_items,
     export_jobs_csv,
     export_jobs_excel,
     export_jobs_pdf
 )
 
+# Uniform CSS matching Module 2 style
+_UNIFORM_MODULE_CSS = """
+<style>
+div[data-testid="stAppViewContainer"] .main p,
+div[data-testid="stAppViewContainer"] .main span,
+div[data-testid="stAppViewContainer"] .main label,
+div[data-testid="stAppViewContainer"] .main input,
+div[data-testid="stAppViewContainer"] .main textarea,
+div[data-testid="stAppViewContainer"] .main select,
+div[data-testid="stAppViewContainer"] .main div[data-testid="stCaptionContainer"] p,
+div[data-testid="stAppViewContainer"] .main div[data-testid="stMarkdownContainer"] p,
+div[data-testid="stAppViewContainer"] .main div[data-baseweb="select"] div,
+div[data-testid="stAppViewContainer"] .main div[data-baseweb="input"] input,
+div[data-testid="stDialog"] p,
+div[data-testid="stDialog"] span,
+div[data-testid="stDialog"] label,
+div[data-testid="stDialog"] input,
+div[data-testid="stDialog"] textarea,
+div[data-testid="stDialog"] select,
+div[data-testid="stDialog"] div[data-testid="stCaptionContainer"] p,
+div[data-testid="stDialog"] div[data-testid="stMarkdownContainer"] p,
+div[data-testid="stDialog"] div[data-baseweb="select"] div,
+div[data-testid="stDialog"] div[data-baseweb="input"] input {
+    font-family: inherit !important;
+    font-size: 13px !important;
+    color: #1e293b !important;
+}
+
+div[data-testid="stAppViewContainer"] .main h3,
+div[data-testid="stAppViewContainer"] .main h4,
+div[data-testid="stAppViewContainer"] .main h5,
+div[data-testid="stDialog"] h3,
+div[data-testid="stDialog"] h4,
+div[data-testid="stDialog"] h5 {
+    font-family: inherit !important;
+    font-size: 15px !important;
+    font-weight: 700 !important;
+    color: #1e293b !important;
+}
+
+div[data-testid="stAppViewContainer"] .main button[kind="primary"] p,
+div[data-testid="stAppViewContainer"] .main button[kind="primary"] span,
+div[data-testid="stDialog"] button[kind="primary"] p,
+div[data-testid="stDialog"] button[kind="primary"] span {
+    color: #ffffff !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+}
+
+.tbl-cell-header {
+    font-size: 13px !important;
+    font-family: inherit !important;
+    font-weight: 700 !important;
+    color: #1e293b !important;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+}
+
+div[data-testid="stHorizontalBlock"] button[kind="tertiary"] {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 6px 0 !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    color: #1e293b !important;
+    text-align: left !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    display: flex !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 38px !important;
+    width: 100% !important;
+    line-height: 1.4 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+}
+
+div[data-testid="stHorizontalBlock"] button[kind="tertiary"]:hover {
+    color: #E11D48 !important;
+    text-decoration: underline !important;
+    background: transparent !important;
+}
+
+.adnet-table-header {
+    background-color: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px 8px 0 0;
+    padding: 12px 14px;
+    font-size: 12px !important;
+    font-weight: 700 !important;
+    color: #475569 !important;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+}
+
+.adnet-pill {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 14px;
+    text-align: center;
+    white-space: nowrap;
+}
+</style>
+"""
+
+
+def _clear_active_modals():
+    st.session_state["ceo_view_jid"] = None
+
+
+@st.dialog("Jobsheet Details")
+def _show_ceo_job_details_modal(job):
+    st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
+    jid = job["job_id"]
+    job_no = job.get("job_no", str(jid))
+    items = get_job_items(jid) or []
+    total_val = sum(float(it.get("amount", 0) or 0) for it in items)
+
+    st.markdown(f"### JOB-{job_no} — {job.get('client_name', 'N/A')}")
+    st.caption(
+        f"**Status:** `{job.get('current_stage', 'DESIGN')}` | "
+        f"**Booked Date:** `{str(job.get('created_at', ''))[:10] or 'N/A'}` | "
+        f"**Due Date:** `{job.get('due_date') or 'N/A'}`"
+    )
+
+    if job.get("is_returned"):
+        st.error(f"Returned by {job.get('returned_by', 'Floor')}: {job.get('return_reason', '')}")
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown(f"**Contact Person:**\n{job.get('contact_person') or 'N/A'}")
+    with c2:
+        st.markdown(f"**Phone:**\n{job.get('contact_phone') or 'N/A'}")
+    with c3:
+        st.markdown(f"**Billing Mode:**\n{'GST Tax Invoice' if job.get('billing_type') == 'GST' else 'Non-GST Bill'}")
+
+    if job.get("billing_type") == "GST":
+        st.caption(f"**GSTIN:** `{job.get('gstin') or 'N/A'}` | **Place of Supply:** `{job.get('place_of_supply') or 'N/A'}`")
+    if job.get("billing_address"):
+        st.caption(f"**Billing Address:** {job.get('billing_address')}")
+
+    st.markdown("---")
+    st.markdown("##### Line Items & Specifications")
+    if not items:
+        st.info("No line items logged for this order.")
+    else:
+        for idx, it in enumerate(items, 1):
+            with st.container(border=True):
+                ic1, ic2 = st.columns([7, 3])
+                with ic1:
+                    st.markdown(f"**{idx}. {it.get('item_name')}**")
+                    if it.get("specifications"):
+                        st.caption(f"Specs: {it.get('specifications')}")
+                    if it.get("delivery_address"):
+                        st.caption(f"Delivery: {it.get('delivery_address')}")
+                with ic2:
+                    st.markdown(
+                        f"<div style='text-align: right; font-size: 13px; color: #1e293b;'>"
+                        f"Qty: <b>{it.get('quantity')} {it.get('unit', 'Pcs')}</b><br>"
+                        f"Rate: ₹{float(it.get('rate', 0)):,.2f}<br>"
+                        f"<b>Total: ₹{float(it.get('amount', 0)):,.2f}</b>"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+
+    st.markdown(f"#### Grand Total: ₹ {total_val:,.2f}")
+    if st.button("Close", use_container_width=True, key=f"cls_ceo_view_{jid}"):
+        st.session_state["ceo_view_jid"] = None
+        st.rerun()
+
+
 def render_overview(user):
     st.subheader("👑 Executive Overview & Floor KPI Monitor")
     st.caption("High-level floor throughput, revenue analytics, and active job controls.")
 
-    # Fetch metrics using new database helper functions
     monthly_rev = get_monthly_revenue()
     remaining_jobs = get_job_count()
     at_risk_list = get_at_risk_jobs()
@@ -91,7 +266,6 @@ def render_overview(user):
 
     st.caption(f"Showing **{len(filtered_jobs)}** matching job(s)")
 
-    # Download Button
     if export_fmt == "CSV":
         csv_data = export_jobs_csv(sel_stage if sel_stage != "All" else None, sel_emp if sel_emp != "All" else None)
         if csv_data:
@@ -105,37 +279,87 @@ def render_overview(user):
         if pdf_data:
             st.download_button("📥 Download Filtered Jobs (PDF)", data=pdf_data, file_name="adnet_jobs_report.pdf", mime="application/pdf", use_container_width=True)
 
-    # Display Filtered Jobs Table
+    # --- TABLE HEADER ---
+    st.markdown("""
+    <div class="adnet-table-header" style="padding: 10px 14px;">
+        <div style="display: grid; grid-template-columns: 0.3fr 1fr 1fr 2fr 1.8fr 1.1fr 1.1fr 1.7fr; align-items: center; gap: 8px;">
+            <div class="tbl-cell-header">&nbsp;</div>
+            <div class="tbl-cell-header">Job No.</div>
+            <div class="tbl-cell-header">Date</div>
+            <div class="tbl-cell-header">Client</div>
+            <div class="tbl-cell-header">Contact</div>
+            <div class="tbl-cell-header">Delivery Date</div>
+            <div class="tbl-cell-header">Assigned Designer</div>
+            <div class="tbl-cell-header" style="text-align: center;">Action</div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    def _open_view_modal(target_jid):
+        st.session_state["ceo_view_jid"] = target_jid
+
+    # --- TABLE DATA ROWS ---
     if not filtered_jobs:
         st.info("No jobs found matching the selected filters.")
     else:
         for j in filtered_jobs:
-            with st.container(border=True):
-                rc1, rc2, rc3, rc4 = st.columns([2, 2, 2, 2])
-                with rc1:
-                    st.markdown(f"**Job #{j.get('job_no')}**")
-                    st.caption(f"Client: {j.get('client_name')}")
-                with rc2:
-                    st.markdown(f"Stage: `{j.get('current_stage')}`")
-                    st.caption(f"Due: {j.get('due_date')}")
-                with rc3:
-                    designer = j.get("assigned_designer") or "Unassigned"
-                    st.markdown(f"Designer: `{designer}`")
-                with rc4:
-                    taker = j.get("order_taken_by") or "N/A"
-                    st.markdown(f"Booked By: `{taker}`")
+            jid = j["job_id"]
+            job_no = j.get("job_no", str(jid))
+            created_date = str(j.get("created_at", ""))[:10] or "N/A"
+            client_name = j.get("client_name") or "N/A"
+            contact_p = j.get("contact_person") or "N/A"
+            contact_ph = j.get("contact_phone") or "N/A"
+            due_date_str = str(j.get("due_date") or "N/A")
+            contact_label = f"{contact_p} ({contact_ph})" if contact_ph != "N/A" else contact_p
+            designer = j.get("assigned_designer") or "Unassigned"
+            taker = j.get("order_taken_by") or "N/A"
 
-    # --- PENDING DELETION REQUESTS FOR CEO / ADMIN ---
+            r_chk, r_no, r_date, r_client, r_contact, r_due, r_designer, r_act = st.columns(
+                [0.3, 1, 1, 2, 1.8, 1.1, 1.3, 1.7],
+                vertical_alignment="center",
+            )
+
+            with r_chk:
+                st.checkbox(" ", key=f"ceo_chk_{jid}", label_visibility="collapsed", on_change=_clear_active_modals)
+
+            with r_no:
+                st.button(f"JOB-{job_no}", key=f"ceo_no_{jid}", type="tertiary", help="Click to view job details", on_click=_open_view_modal, args=(jid,))
+
+            with r_date:
+                st.button(created_date, key=f"ceo_dt_{jid}", type="tertiary", on_click=_open_view_modal, args=(jid,))
+
+            with r_client:
+                st.button(client_name, key=f"ceo_cl_{jid}", type="tertiary", help=client_name, on_click=_open_view_modal, args=(jid,))
+
+            with r_contact:
+                st.button(contact_label, key=f"ceo_cp_{jid}", type="tertiary", help=contact_label, on_click=_open_view_modal, args=(jid,))
+
+            with r_due:
+                st.button(due_date_str, key=f"ceo_due_{jid}", type="tertiary", on_click=_open_view_modal, args=(jid,))
+
+            with r_designer:
+                st.button(designer, key=f"ceo_des_{jid}", type="tertiary", help=designer, on_click=_open_view_modal, args=(jid,))
+
+            with r_act:
+                st.markdown("<div style='padding-top: 10px;'></div>", unsafe_allow_html=True)
+
+            st.markdown("<hr style='margin: 4px 0 8px 0; border: none; border-top: 1px solid #edf2f7;' />", unsafe_allow_html=True)
+
+    # Open Details Modal
+    view_jid = st.session_state.get("ceo_view_jid")
+    if view_jid:
+        target_job = next((x for x in filtered_jobs if x["job_id"] == view_jid), None)
+        if target_job:
+            _show_ceo_job_details_modal(target_job)
+
+    # --- PENDING DELETION REQUESTS ---
     try:
         jobs_res = supabase.table("jobs").select("*").execute()
         all_jobs = jobs_res.data or []
     except Exception:
         all_jobs = []
 
-    del_requested_jobs = [
-        j for j in all_jobs
-        if (j.get("return_reason") or "").startswith("[DELETION_REQ]")
-    ]
+    del_requested_jobs = [j for j in all_jobs if (j.get("return_reason") or "").startswith("[DELETION_REQ]")]
 
     if del_requested_jobs:
         st.markdown("---")
@@ -201,15 +425,10 @@ def render_user_management(user):
 
     tab_users, tab_add, tab_vendors = st.tabs(["Active Staff Directory", "Add New Staff Member", "Vendor Lists"])
 
-    # --- TAB 1: ACTIVE STAFF DIRECTORY ---
     with tab_users:
         users = get_all_users()
         current_account_type = user.get("account_type")
-
-        display_users = [
-            u for u in users
-            if not (current_account_type == "CEO" and u.get("username") == "admin")
-        ]
+        display_users = [u for u in users if not (current_account_type == "CEO" and u.get("username") == "admin")]
 
         if not display_users:
             st.info("No staff members found.")
@@ -241,7 +460,6 @@ def render_user_management(user):
 
                             with st.popover("✏️ Edit Role & Modules", use_container_width=True):
                                 st.markdown(f"**Modify Access for @{u.get('username')}**")
-
                                 cur_perms = u.get("permissions") or []
                                 cur_station = u.get("primary_station") or ""
                                 cur_role = u.get("account_type", "STAFF")
@@ -306,7 +524,6 @@ def render_user_management(user):
                                     st.success(f"User @{u.get('username')} deleted.")
                                     st.rerun()
 
-    # --- TAB 2: ADD NEW STAFF MEMBER ---
     with tab_add:
         with st.form("add_user_form", clear_on_submit=True):
             st.markdown("#### 1. Basic Identity")
@@ -343,7 +560,6 @@ def render_user_management(user):
                 mod_b = st.checkbox("🎨 Design / Pre-Press (Module 2)")
                 mod_c = st.checkbox("💳 Accounts & Advance Clearance (Module 3)")
                 mod_d = st.checkbox("⚙️ Production Floor / Machine Operator (Module 4)", value=True)
-
             with r2:
                 mod_e = st.checkbox("🔍 Quality Check - QC (Module 5)")
                 mod_f = st.checkbox("🚚 Dispatch & Field Delivery (Module 6)")
@@ -395,7 +611,6 @@ def render_user_management(user):
                     else:
                         st.error(f"Failed to create employee: {res}")
 
-    # --- TAB 3: VENDOR LISTS ---
     with tab_vendors:
         st.markdown("### 🏢 Vendor Master Directory")
         st.caption("Manage outsourced production vendors, contact details, and active status.")
