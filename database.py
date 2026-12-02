@@ -631,13 +631,13 @@ def get_jobs_by_stage():
 
 @st.cache_data(ttl=60, show_spinner=False)
 def get_jobs_by_employee():
-    """Returns a dict mapping each employee to the number of pending (active) jobs."""
+    """Returns a dict mapping each assigned designer to the number of pending (active) jobs, excluding order_taken_by."""
     try:
-        res = supabase.table("jobs").select("assigned_designer, order_taken_by").neq("current_stage", "SETTLED").execute()
+        res = supabase.table("jobs").select("assigned_designer").neq("current_stage", "SETTLED").execute()
         jobs = res.data or []
         counts = {}
         for j in jobs:
-            emp = j.get("assigned_designer") or j.get("order_taken_by")
+            emp = j.get("assigned_designer")
             if emp and emp != "OPEN_POOL":
                 counts[emp] = counts.get(emp, 0) + 1
         return counts
