@@ -1,15 +1,12 @@
 import os
 import streamlit as st
-import time
-from PIL import Image
 from database import (
-    authenticate_user, 
-    supabase, 
-    log_audit, 
+    authenticate_user,
+    supabase,
+    log_audit,
     update_user_password,
     get_station_pending_counts
 )
-import importlib
 from modules import (
     mod_a_sales,
     mod_b_design,
@@ -22,7 +19,6 @@ from modules import (
     customer_dashboard,
     ceo_admin
 )
-importlib.reload(mod_a_sales)
 
 _base_dir = os.path.dirname(os.path.abspath(__file__))
 _candidate_favicons = [
@@ -33,7 +29,6 @@ _candidate_favicons = [
 ]
 _resolved_favicon_path = next((p for p in _candidate_favicons if os.path.exists(p)), None)
 
-# Pass the string filepath directly to save RAM instead of keeping open PIL handles
 st.set_page_config(
     page_title="AdNet Commercial Print & Sign Operations",
     page_icon=_resolved_favicon_path if _resolved_favicon_path else "🖨️",
@@ -41,7 +36,6 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Initialize Session State
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
 if "user" not in st.session_state:
@@ -50,11 +44,15 @@ if "nav_station" not in st.session_state:
     st.session_state.nav_station = None
 
 
+@st.cache_data(ttl=15, show_spinner=False)
+def _get_cached_pending_counts() -> dict:
+    return get_station_pending_counts() or {}
+
+
 def inject_custom_css():
     """Injects CSS for blinking badges, queue counter boxes, and AdNet Table UI."""
     st.markdown("""
         <style>
-        /* Blinking Animation */
         @keyframes blinker {
             50% { opacity: 0.15; }
         }
@@ -87,7 +85,6 @@ def inject_custom_css():
             display: inline !important;
         }
 
-        /* --- ADNET CLEAN DATA TABLE THEME (NO EMOJIS / NO ICONS) --- */
         .adnet-table-header {
             background-color: #f8fafc;
             border: 1px solid #e2e8f0;
@@ -116,7 +113,6 @@ def inject_custom_css():
             border-left: 3px solid #0284c7 !important;
         }
 
-        /* Status Pills */
         .adnet-pill {
             display: inline-block;
             font-size: 11px;
@@ -134,7 +130,6 @@ def inject_custom_css():
         .pill-billing { background-color: #e2e8f0; color: #475569; }
         .pill-settled { background-color: #ccfbf1; color: #0f766e; }
 
-        /* Progress Rings */
         .progress-circle {
             width: 38px;
             height: 38px;
@@ -147,7 +142,6 @@ def inject_custom_css():
             margin: auto;
         }
 
-        /* Pagination Footer */
         .adnet-pagination-bar {
             display: flex;
             justify-content: space-between;
@@ -163,7 +157,6 @@ def inject_custom_css():
 def main():
     inject_custom_css()
 
-    # Login Screen
     if not st.session_state.authenticated:
         _, logo_col, _ = st.columns([1, 1.2, 1])
         with logo_col:
@@ -189,21 +182,19 @@ def main():
                     if user:
                         st.session_state.authenticated = True
                         st.session_state.user = user
+                        _get_cached_pending_counts.clear()
                         log_audit(user["user_id"], "LOGIN", f"User {username} logged into system.")
                         st.rerun()
                     else:
                         st.error("Invalid credentials or deactivated account.")
         return
 
-    # Logged In State
     current_user = st.session_state.user
     account_type = current_user.get("account_type", "STAFF")
     user_perms = current_user.get("permissions") or []
 
-    # Pull real-time queue counts
-    p_counts = get_station_pending_counts()
+    p_counts = _get_cached_pending_counts()
 
-    # Sidebar Navigation
     with st.sidebar:
         st.markdown(f"### 👤 {current_user['full_name']}")
         st.caption(f"Role: `{account_type}` | `@{current_user['username']}`")
@@ -212,7 +203,6 @@ def main():
 
         st.markdown("---")
 
-        # --- BUTTON: MAIL JOBSHEET DIGEST (WITH DATE PICKER) ---
         with st.popover("📧 Mail Jobsheet Digest", use_container_width=True):
             st.markdown("##### 📨 Send Jobsheet Digest")
 
@@ -249,24 +239,20 @@ def main():
 
         menu_config = []
 
-        # Helper to construct label with badge count and blinking NEW tag
         def make_station_label(title, count=0):
             if count > 0:
                 return f"{title} [{count}] 🔥NEW"
             return title
 
-        # Executive Desks
         if account_type in ["SUPER_ADMIN", "CEO"]:
             del_count = p_counts.get("DELETION_REQS", 0)
             lbl_exec = make_station_label("Executive Dashboard", del_count)
             menu_config.append(("EXEC_OVERVIEW", lbl_exec, ceo_admin.render_overview))
             menu_config.append(("EXEC_RBAC", "Access Control & Users", ceo_admin.render_user_management))
 
-        # Manager Track & Audit
         if account_type in ["MANAGER", "SUPER_ADMIN", "CEO"]:
             menu_config.append(("MGR_TRACK", "Manager", manager_view.render))
 
-        # Workstation Modules with Pending Counters
         if "MOD_A" in user_perms or account_type in ["SUPER_ADMIN", "CEO"]:
             menu_config.append(("MOD_A", "Job Intake", mod_a_sales.render))
 
@@ -294,9 +280,6 @@ def main():
             c_g = p_counts.get("BILLING", 0)
             menu_config.append(("MOD_G", make_station_label("Final Billing", c_g), mod_g_billing.render))
 
-         
-
-        
         if not menu_config:
             st.warning("No active module permissions assigned. Please contact the administrator.")
             selected_key = None
@@ -343,7 +326,6 @@ def main():
             st.session_state.user = None
             st.rerun()
 
-    # Render Active Station Screen
     if selected_key and selected_key in handlers_map:
         handlers_map[selected_key](current_user)
 

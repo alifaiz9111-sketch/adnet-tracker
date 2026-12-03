@@ -106,6 +106,35 @@ _UNIFORM_MODULE_CSS = """
 """
 
 
+@st.cache_data(ttl=15, show_spinner=False)
+def _fetch_all_jobs_cached() -> list:
+    res = supabase.table("jobs").select("*").order("job_id", desc=True).execute()
+    return res.data or []
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def _get_job_totals_map(job_ids: tuple) -> dict:
+    if not job_ids:
+        return {}
+    res = (
+        supabase.table("job_items")
+        .select("job_id, amount")
+        .in_("job_id", list(job_ids))
+        .execute()
+    )
+    totals = {}
+    for row in (res.data or []):
+        jid = row["job_id"]
+        totals[jid] = totals.get(jid, 0.0) + float(row.get("amount", 0) or 0)
+    return totals
+
+
+def _invalidate_billing_caches():
+    _fetch_all_jobs_cached.clear()
+    _get_job_totals_map.clear()
+    st.cache_data.clear()
+
+
 def _clear_active_modals():
     st.session_state["fb_view_job_id"] = None
     st.session_state["fb_view_modal_mode"] = None
@@ -121,6 +150,7 @@ def _assign_non_gst_and_finalize(job_id: int, job_no: str, user: dict, inv_link:
     }
     supabase.table("jobs").update(payload).eq("job_id", int(job_id)).execute()
     log_audit(user["user_id"], "NONGST_BILL_FINALIZED", f"Auto-finalized NON-GST bill for JOB-{job_no}")
+    _invalidate_billing_caches()
 
 
 def _assign_gst_for_ca(job_id: int, job_no: str, user: dict, inv_link: str = ""):
@@ -133,6 +163,7 @@ def _assign_gst_for_ca(job_id: int, job_no: str, user: dict, inv_link: str = "")
     }
     supabase.table("jobs").update(payload).eq("job_id", int(job_id)).execute()
     log_audit(user["user_id"], "GST_BILL_ASSIGNED", f"Assigned JOB-{job_no} to GST / CA desk")
+    _invalidate_billing_caches()
 
 
 def _transfer_bill_classification(job_id: int, job_no: str, target_type: str, user: dict):
@@ -157,6 +188,7 @@ def _transfer_bill_classification(job_id: int, job_no: str, target_type: str, us
 
     supabase.table("jobs").update(payload).eq("job_id", int(job_id)).execute()
     log_audit(user["user_id"], audit_action, toast_msg)
+    _invalidate_billing_caches()
     return toast_msg
 
 
@@ -293,11 +325,12 @@ def render(user):
     tab_gst_ca = tabs[idx_next] if can_view_gst_ca else None
 
     try:
-        all_jobs_res = supabase.table("jobs").select("*").order("job_id", desc=True).execute()
-        all_jobs = all_jobs_res.data or []
+        all_jobs = _fetch_all_jobs_cached()
     except Exception as e:
         st.error(f"Error loading jobs: {e}")
         return
+
+    totals_map = _get_job_totals_map(tuple(j["job_id"] for j in all_jobs if j.get("job_id") is not None))
 
     # --- TAB 1: ALL BILLS FROM MOD_F_DISPATCH ---
     with tab_dispatch:
@@ -396,7 +429,7 @@ def render(user):
                 job_no = j.get("job_no", str(jid))
                 cdate = str(j.get("created_at", ""))[:10] or "N/A"
                 cname = j.get("client_name") or "N/A"
-                amt = sum(float(it.get("amount", 0) or 0) for it in (get_job_items(jid) or []))
+                amt = totals_map.get(jid, 0.0)
 
                 rc, rn, rd, rcl, rv, ra = st.columns([0.4, 1.1, 1.0, 2.2, 1.3, 2.2], vertical_alignment="center")
                 with rc:
@@ -463,7 +496,7 @@ def render(user):
                     jid = j["job_id"]
                     job_no = j.get("job_no", str(jid))
                     cname = j.get("client_name") or "N/A"
-                    amt = sum(float(it.get("amount", 0) or 0) for it in (get_job_items(jid) or []))
+                    amt = totals_map.get(jid, 0.0)
                     with st.container(border=True):
                         c1, c2, c3, c4, c5 = st.columns([1.4, 2.5, 1.4, 1.5, 1.7], vertical_alignment="center")
                         with c1:
@@ -496,8 +529,7 @@ def render(user):
             else:
                 export_rows = []
                 for j in gst_bills:
-                    items = get_job_items(j["job_id"])
-                    taxable_amt = sum(float(it.get("amount", 0) or 0) for it in items)
+                    taxable_amt = totals_map.get(j["job_id"], 0.0)
                     pos = str(j.get("place_of_supply") or "19 - West Bengal")
                     is_interstate = not pos.startswith("19")
                     tax_amt = round(taxable_amt * 0.18, 2)
@@ -528,7 +560,7 @@ def render(user):
                     job_no = j.get("job_no", str(jid))
                     cname = j.get("client_name") or "N/A"
                     gstin = j.get("gstin") or "N/A"
-                    amt = sum(float(it.get("amount", 0) or 0) for it in (get_job_items(jid) or []))
+                    amt = totals_map.get(jid, 0.0)
                     is_done = bool(j.get("is_billed"))
 
                     with st.container(border=True):
@@ -564,6 +596,7 @@ def render(user):
                                             "is_billed": True,
                                         }).eq("job_id", int(jid)).execute()
                                         log_audit(user["user_id"], "CA_AUDIT_COMPLETED", f"Completed CA audit for JOB-{job_no}")
+                                        _invalidate_billing_caches()
                                         st.session_state["fb_toast_msg"] = f"JOB-{job_no} marked as Audit Completed."
                                         st.rerun()
 
