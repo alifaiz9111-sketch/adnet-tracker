@@ -320,7 +320,7 @@ def _show_sales_edit_modal(j, user):
     is_currently_gst = j.get("billing_type") == "GST"
     ed_billing_choice = st.radio(
         "Billing Classification *",
-        options=["Non-GST Bill", "GST Invoice (B2B Tax Invoice)"],
+        options=["Non-GST Invoice", "GST Invoice"],
         index=1 if is_currently_gst else 0,
         horizontal=True,
         key=f"ed_bchoice_{jid}",
@@ -624,7 +624,7 @@ def render(user):
                 with r1_c1:
                     billing_choice = st.radio(
                         "Billing Classification *",
-                        options=["Non-GST Bill", "GST Invoice (B2B Tax Invoice)"],
+                        options=["Non-GST Invoice", "GST Invoice"],
                         index=0,
                         horizontal=True,
                         key="s_billing_mode",
