@@ -668,6 +668,7 @@ def render(user):
                 with r3_c3:
                     contact_phone = st.text_input("Mobile / Contact Number", placeholder="e.g. 9830112233", key="s_phone").strip()
 
+                is_client_design = False
                 if routed_desk == "DESIGN":
                     with r3_c4:
                         target_designer = "OPEN_POOL"
@@ -680,7 +681,8 @@ def render(user):
                         ]
                         chosen = st.selectbox("Assign Designer *", options=des_options, key="s_des_choice")
                         if chosen == "Client-Provided Design (Self-Made)":
-                            target_designer = "CLIENT_DESIGN"
+                            is_client_design = True
+                            target_designer = "Client-Provided Design (Self-Made)"
                         elif "Broadcast" not in chosen:
                             target_designer = chosen.split(" (@")[0].strip()
 
@@ -858,6 +860,9 @@ def render(user):
                 elif any(not it.get("item_name", "").strip() for it in st.session_state.sales_items):
                     st.error("Please ensure every added line item has a valid name.")
                 else:
+                    final_stage = "PRODUCTION" if (routed_desk == "DESIGN" and is_client_design) else routed_desk
+                    final_designer = None if (routed_desk == "DESIGN" and is_client_design) else (target_designer if routed_desk == "DESIGN" else None)
+
                     header_payload = {
                         "job_no": clean_job_no,
                         "client_name": c_name,
@@ -865,8 +870,8 @@ def render(user):
                         "contact_phone": c_phone,
                         "due_date": str(due_date),
                         "order_taken_by": user["full_name"],
-                        "current_stage": routed_desk,
-                        "assigned_designer": target_designer if routed_desk == "DESIGN" else None,
+                        "current_stage": final_stage,
+                        "assigned_designer": final_designer,
                         "is_returned": False,
                         "billing_type": "GST" if is_gst else "NON_GST",
                         "gstin": gstin if is_gst else None,
@@ -900,8 +905,12 @@ def render(user):
                         except Exception:
                             pass
 
-                        des_msg = f" (Assigned to: `{target_designer}`)" if routed_desk == "DESIGN" else ""
-                        st.success(f"Job Sheet #{clean_job_no} created successfully and routed to `{routed_desk}`{des_msg}!")
+                        des_msg = (
+                            " (Client-Provided Design — skipped Design)"
+                            if (routed_desk == "DESIGN" and is_client_design)
+                            else (f" (Assigned to: `{final_designer}`)" if routed_desk == "DESIGN" else "")
+                        )
+                        st.success(f"Job Sheet #{clean_job_no} created successfully and routed to `{final_stage}`{des_msg}!")
                         st.session_state.sales_items = [{
                             "item_name": "",
                             "height": 1.0,
