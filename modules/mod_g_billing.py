@@ -590,14 +590,14 @@ def render(user):
                                 if is_done:
                                     st.caption("Audit Completed")
                                 else:
-                                    if st.button("Mark Audit Done", key=f"fb_ca_done_{jid}", type="primary", use_container_width=True):
+                                    if st.button("Mark Invoice Done", key=f"fb_ca_done_{jid}", type="primary", use_container_width=True):
                                         supabase.table("jobs").update({
                                             "current_stage": "SETTLED",
                                             "is_billed": True,
                                         }).eq("job_id", int(jid)).execute()
                                         log_audit(user["user_id"], "CA_AUDIT_COMPLETED", f"Completed CA audit for JOB-{job_no}")
                                         _invalidate_billing_caches()
-                                        st.session_state["fb_toast_msg"] = f"JOB-{job_no} marked as Audit Completed."
+                                        st.session_state["fb_toast_msg"] = f"JOB-{job_no} marked as Invoice Done."
                                         st.rerun()
 
     # --- SHARED MODAL ---
