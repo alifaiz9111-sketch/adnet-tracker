@@ -253,11 +253,11 @@ def render(user):
     can_view_nongst = _has_tab_permission(user, "BILL_NONGST_TAB")
     can_view_gst_ca = _has_tab_permission(user, "BILL_GST_CA_TAB")
 
-    tab_labels = ["Dispatch Bills (NON-GST / GST)"]
+    tab_labels = ["Unsettled Bills"]
     if can_view_nongst:
-        tab_labels.append("Finalized NON-GST Bills")
+        tab_labels.append("NON-GST Bills")
     if can_view_gst_ca:
-        tab_labels.append("GST Bills (CA)")
+        tab_labels.append("GST Bills")
 
     tabs = st.tabs(tab_labels)
     tab_dispatch = tabs[0]
