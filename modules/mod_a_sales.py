@@ -668,7 +668,7 @@ def render(user):
                 with r3_c3:
                     contact_phone = st.text_input("Mobile / Contact Number", placeholder="e.g. 9830112233", key="s_phone").strip()
 
-                returnif routed_desk == "DESIGN":
+                if routed_desk == "DESIGN":
                     with r3_c4:
                         target_designer = "OPEN_POOL"
                         designers_list = get_all_designers()
