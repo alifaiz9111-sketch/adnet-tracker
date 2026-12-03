@@ -588,7 +588,7 @@ def render(user):
                                         st.error(f"Transfer failed: {e}")
                             with act_r:
                                 if is_done:
-                                    st.caption("Audit Completed")
+                                    st.caption("Invoice Done")
                                 else:
                                     if st.button("Mark Invoice Done", key=f"fb_ca_done_{jid}", type="primary", use_container_width=True):
                                         supabase.table("jobs").update({
