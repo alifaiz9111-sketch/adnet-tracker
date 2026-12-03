@@ -516,7 +516,7 @@ def render(user):
 
                 csv_gst = pd.DataFrame(export_rows).to_csv(index=False).encode("utf-8")
                 st.download_button(
-                    "Export GST Bills for CA (CSV)",
+                    "Export GST Bills",
                     data=csv_gst,
                     file_name=f"GST_CA_Report_{date.today()}.csv",
                     mime="text/csv",
