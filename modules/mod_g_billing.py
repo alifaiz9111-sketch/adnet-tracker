@@ -3,43 +3,104 @@ import pandas as pd
 import streamlit as st
 from database import supabase, get_job_items, log_audit
 
-_UNIFORM_MODULE_CSS = """
+_NOCTURNE_25_CSS = """
     <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    :root {
+        --n25-bg: #0B0F19;
+        --n25-card: #111827;
+        --n25-card-elev: #161F33;
+        --n25-border: #1F2937;
+        --n25-text: #E5E7EB;
+        --n25-text-strong: #F9FAFB;
+        --n25-muted: #9CA3AF;
+        --n25-label: #D1D5DB;
+        --n25-blue: #2563EB;
+        --n25-info: #3B82F6;
+        --n25-green: #22C55E;
+        --n25-amber: #F59E0B;
+        --n25-red: #EF4444;
+        --n25-radius: 25px;
+    }
+
+    div[data-testid="stAppViewContainer"] .main,
     div[data-testid="stAppViewContainer"] .main p,
     div[data-testid="stAppViewContainer"] .main span,
-    div[data-testid="stAppViewContainer"] .main label,
-    div[data-testid="stAppViewContainer"] .main input,
-    div[data-testid="stAppViewContainer"] .main textarea,
-    div[data-testid="stAppViewContainer"] .main select,
-    div[data-testid="stAppViewContainer"] .main div[data-testid="stCaptionContainer"] p,
+    div[data-testid="stAppViewContainer"] .main li,
     div[data-testid="stAppViewContainer"] .main div[data-testid="stMarkdownContainer"] p,
-    div[data-testid="stAppViewContainer"] .main div[data-baseweb="select"] div,
-    div[data-testid="stAppViewContainer"] .main div[data-baseweb="input"] input,
     div[data-testid="stDialog"] p,
     div[data-testid="stDialog"] span,
-    div[data-testid="stDialog"] label,
-    div[data-testid="stDialog"] input,
-    div[data-testid="stDialog"] textarea,
-    div[data-testid="stDialog"] select,
-    div[data-testid="stDialog"] div[data-testid="stCaptionContainer"] p,
-    div[data-testid="stDialog"] div[data-testid="stMarkdownContainer"] p,
-    div[data-testid="stDialog"] div[data-baseweb="select"] div,
-    div[data-testid="stDialog"] div[data-baseweb="input"] input {
-        font-family: inherit !important;
-        font-size: 13px !important;
-        color: #1e293b !important;
+    div[data-testid="stDialog"] li,
+    div[data-testid="stDialog"] div[data-testid="stMarkdownContainer"] p {
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+        font-size: 14px !important;
+        line-height: 1.5 !important;
+        color: var(--n25-text) !important;
+    }
+
+    div[data-testid="stAppViewContainer"] .main label,
+    div[data-testid="stDialog"] label {
+        font-family: 'Inter', sans-serif !important;
+        font-size: 14px !important;
+        font-weight: 500 !important;
+        color: var(--n25-label) !important;
+    }
+
+    div[data-testid="stAppViewContainer"] .main div[data-testid="stCaptionContainer"] p,
+    div[data-testid="stDialog"] div[data-testid="stCaptionContainer"] p {
+        font-size: 12px !important;
+        color: var(--n25-muted) !important;
     }
 
     div[data-testid="stAppViewContainer"] .main h3,
+    div[data-testid="stDialog"] h3 {
+        font-size: 22px !important;
+        font-weight: 600 !important;
+        color: var(--n25-text-strong) !important;
+    }
+
     div[data-testid="stAppViewContainer"] .main h4,
     div[data-testid="stAppViewContainer"] .main h5,
-    div[data-testid="stDialog"] h3,
     div[data-testid="stDialog"] h4,
     div[data-testid="stDialog"] h5 {
-        font-family: inherit !important;
-        font-size: 15px !important;
-        font-weight: 700 !important;
-        color: #1e293b !important;
+        font-size: 16px !important;
+        font-weight: 600 !important;
+        color: var(--n25-text-strong) !important;
+    }
+
+    /* Larger, spacious popup dialog with 25px curves */
+    div[data-testid="stDialog"] > div[role="dialog"] {
+        width: min(92vw, 920px) !important;
+        max-width: 920px !important;
+        background-color: var(--n25-card) !important;
+        border: 1px solid var(--n25-border) !important;
+        border-radius: var(--n25-radius) !important;
+        padding: 12px 18px !important;
+    }
+
+    /* 25px curved containers, headers, inputs & buttons */
+    div[data-testid="stVerticalBlockBorderWrapper"] > div,
+    .n25-table-header {
+        background-color: var(--n25-card) !important;
+        border: 1px solid var(--n25-border) !important;
+        border-radius: var(--n25-radius) !important;
+    }
+
+    div[data-baseweb="input"] > div,
+    div[data-baseweb="select"] > div,
+    textarea {
+        background-color: var(--n25-card-elev) !important;
+        border-color: var(--n25-border) !important;
+        border-radius: var(--n25-radius) !important;
+        color: var(--n25-text-strong) !important;
+        font-size: 14px !important;
+    }
+
+    .main button,
+    div[data-testid="stDialog"] button {
+        border-radius: var(--n25-radius) !important;
+        font-size: 14px !important;
     }
 
     div[data-testid="stAppViewContainer"] .main button[kind="primary"] p,
@@ -47,15 +108,15 @@ _UNIFORM_MODULE_CSS = """
     div[data-testid="stDialog"] button[kind="primary"] p,
     div[data-testid="stDialog"] button[kind="primary"] span {
         color: #ffffff !important;
-        font-size: 13px !important;
+        font-size: 14px !important;
         font-weight: 600 !important;
     }
 
     .tbl-cell-header {
-        font-size: 13px !important;
-        font-family: inherit !important;
-        font-weight: 700 !important;
-        color: #1e293b !important;
+        font-size: 14px !important;
+        font-family: 'Inter', sans-serif !important;
+        font-weight: 600 !important;
+        color: var(--n25-muted) !important;
         letter-spacing: 0.3px;
         text-transform: uppercase;
     }
@@ -63,7 +124,7 @@ _UNIFORM_MODULE_CSS = """
     div[data-testid="stCheckbox"] {
         display: flex;
         align-items: center;
-        height: 38px;
+        height: 40px;
         margin: 0 !important;
         padding: 0 !important;
     }
@@ -80,27 +141,33 @@ _UNIFORM_MODULE_CSS = """
         background: transparent !important;
         box-shadow: none !important;
         padding: 6px 0 !important;
-        font-size: 13px !important;
-        font-weight: 600 !important;
-        font-family: inherit !important;
-        color: #1e293b !important;
+        font-size: 14px !important;
+        font-weight: 500 !important;
+        font-family: 'Inter', sans-serif !important;
+        color: var(--n25-text-strong) !important;
         text-align: left !important;
         justify-content: flex-start !important;
         align-items: center !important;
         display: flex !important;
-        height: 38px !important;
-        min-height: 38px !important;
-        max-height: 38px !important;
+        height: 40px !important;
+        min-height: 40px !important;
+        max-height: 40px !important;
         width: 100% !important;
-        line-height: 1.4 !important;
+        line-height: 1.45 !important;
         white-space: nowrap !important;
         overflow: hidden !important;
         text-overflow: ellipsis !important;
     }
     div[data-testid="stHorizontalBlock"] button[kind="tertiary"]:hover {
-        color: #E11D48 !important;
+        color: var(--n25-info) !important;
         text-decoration: underline !important;
         background: transparent !important;
+    }
+
+    .n25-divider {
+        margin: 8px 0 12px 0;
+        border: none;
+        border-top: 1px solid var(--n25-border);
     }
     </style>
 """
@@ -194,7 +261,7 @@ def _transfer_bill_classification(job_id: int, job_no: str, target_type: str, us
 
 @st.dialog("Final Billing Review")
 def _show_billing_modal(job, items, user):
-    st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
+    st.markdown(_NOCTURNE_25_CSS, unsafe_allow_html=True)
     jid = job["job_id"]
     job_no = job.get("job_no", str(jid))
     total_val = sum(float(it.get("amount", 0) or 0) for it in items)
@@ -244,7 +311,7 @@ def _show_billing_modal(job, items, user):
 
 @st.dialog("CA GST Tax Breakdown")
 def _show_ca_gst_modal(job, items):
-    st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
+    st.markdown(_NOCTURNE_25_CSS, unsafe_allow_html=True)
     jid = job["job_id"]
     job_no = job.get("job_no", str(jid))
     taxable_amt = sum(float(it.get("amount", 0) or 0) for it in items)
@@ -297,7 +364,7 @@ def _has_tab_permission(user: dict, perm_code: str) -> bool:
 
 
 def render(user):
-    st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
+    st.markdown(_NOCTURNE_25_CSS, unsafe_allow_html=True)
 
     if st.session_state.get("fb_toast_msg"):
         st.toast(st.session_state.pop("fb_toast_msg"))
@@ -465,7 +532,7 @@ def render(user):
                         args=(j,),
                     )
 
-                st.markdown("<hr style='margin: 4px 0 8px 0; border: none; border-top: 1px solid #edf2f7;' />", unsafe_allow_html=True)
+                st.markdown("<hr class='n25-divider' />", unsafe_allow_html=True)
 
     # --- TAB 2: FINALIZED NON-GST BILLS ---
     if tab_nongst is not None:
