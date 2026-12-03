@@ -135,6 +135,31 @@ def _assign_gst_for_ca(job_id: int, job_no: str, user: dict, inv_link: str = "")
     log_audit(user["user_id"], "GST_BILL_ASSIGNED", f"Assigned JOB-{job_no} to GST / CA desk")
 
 
+def _transfer_bill_classification(job_id: int, job_no: str, target_type: str, user: dict):
+    normalized = target_type.upper()
+    if normalized == "GST":
+        payload = {
+            "billing_type": "GST",
+            "current_stage": "CA_AUDIT",
+            "is_billed": False,
+        }
+        audit_action = "TRANSFERRED_NONGST_TO_GST"
+        toast_msg = f"JOB-{job_no} moved from NON-GST Bills to GST Bills (CA)."
+    else:
+        payload = {
+            "billing_type": "NON-GST",
+            "current_stage": "SETTLED",
+            "is_billed": True,
+            "invoice_uploaded_by": user["full_name"],
+        }
+        audit_action = "TRANSFERRED_GST_TO_NONGST"
+        toast_msg = f"JOB-{job_no} moved from GST Bills to Finalized NON-GST Bills."
+
+    supabase.table("jobs").update(payload).eq("job_id", int(job_id)).execute()
+    log_audit(user["user_id"], audit_action, toast_msg)
+    return toast_msg
+
+
 @st.dialog("Final Billing Review")
 def _show_billing_modal(job, items, user):
     st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
@@ -440,7 +465,7 @@ def render(user):
                     cname = j.get("client_name") or "N/A"
                     amt = sum(float(it.get("amount", 0) or 0) for it in (get_job_items(jid) or []))
                     with st.container(border=True):
-                        c1, c2, c3, c4 = st.columns([1.5, 3, 1.5, 1.5], vertical_alignment="center")
+                        c1, c2, c3, c4, c5 = st.columns([1.4, 2.5, 1.4, 1.5, 1.7], vertical_alignment="center")
                         with c1:
                             st.markdown(f"**JOB-{job_no}**")
                         with c2:
@@ -449,6 +474,14 @@ def render(user):
                             st.markdown(f"**₹ {amt:,.2f}**")
                         with c4:
                             st.caption("Finalized • NON-GST")
+                        with c5:
+                            if st.button("Move to GST Bills", key=f"fb_ng_to_gst_{jid}", type="secondary", use_container_width=True):
+                                try:
+                                    msg = _transfer_bill_classification(jid, job_no, "GST", user)
+                                    st.session_state["fb_toast_msg"] = msg
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"Transfer failed: {e}")
 
     # --- TAB 3: GST BILLS (CA) ---
     if tab_gst_ca is not None:
@@ -499,7 +532,7 @@ def render(user):
                     is_done = bool(j.get("is_billed"))
 
                     with st.container(border=True):
-                        c1, c2, c3, c4, c5 = st.columns([1.4, 2.4, 1.8, 1.4, 1.6], vertical_alignment="center")
+                        c1, c2, c3, c4, c5 = st.columns([1.3, 2.2, 1.7, 1.3, 2.5], vertical_alignment="center")
                         with c1:
                             if st.button(f"JOB-{job_no}", key=f"fb_ca_no_{jid}", type="tertiary"):
                                 st.session_state["fb_view_job_id"] = jid
@@ -512,17 +545,27 @@ def render(user):
                         with c4:
                             st.markdown(f"**₹ {amt:,.2f}**")
                         with c5:
-                            if is_done:
-                                st.caption("Audit Completed")
-                            else:
-                                if st.button("Mark Audit Done", key=f"fb_ca_done_{jid}", type="primary", use_container_width=True):
-                                    supabase.table("jobs").update({
-                                        "current_stage": "SETTLED",
-                                        "is_billed": True,
-                                    }).eq("job_id", int(jid)).execute()
-                                    log_audit(user["user_id"], "CA_AUDIT_COMPLETED", f"Completed CA audit for JOB-{job_no}")
-                                    st.session_state["fb_toast_msg"] = f"JOB-{job_no} marked as Audit Completed."
-                                    st.rerun()
+                            act_l, act_r = st.columns(2)
+                            with act_l:
+                                if st.button("Move to NON-GST", key=f"fb_gst_to_ng_{jid}", type="secondary", use_container_width=True):
+                                    try:
+                                        msg = _transfer_bill_classification(jid, job_no, "NON-GST", user)
+                                        st.session_state["fb_toast_msg"] = msg
+                                        st.rerun()
+                                    except Exception as e:
+                                        st.error(f"Transfer failed: {e}")
+                            with act_r:
+                                if is_done:
+                                    st.caption("Audit Completed")
+                                else:
+                                    if st.button("Mark Audit Done", key=f"fb_ca_done_{jid}", type="primary", use_container_width=True):
+                                        supabase.table("jobs").update({
+                                            "current_stage": "SETTLED",
+                                            "is_billed": True,
+                                        }).eq("job_id", int(jid)).execute()
+                                        log_audit(user["user_id"], "CA_AUDIT_COMPLETED", f"Completed CA audit for JOB-{job_no}")
+                                        st.session_state["fb_toast_msg"] = f"JOB-{job_no} marked as Audit Completed."
+                                        st.rerun()
 
     # --- SHARED MODAL ---
     view_jid = st.session_state.get("fb_view_job_id")
