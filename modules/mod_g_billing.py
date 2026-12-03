@@ -287,50 +287,99 @@ def render(user):
             if st.session_state.get(f"bill_chk_{j['job_id']}", False)
         ]
 
+        def _bulk_finalize_billing(target_ids, invoice_type_label):
+            _clear_active_modals()
+            try:
+                for bid in target_ids:
+                    supabase.table("jobs").update({
+                        "current_stage": "SETTLED",
+                        "is_billed": True,
+                        "billing_type": invoice_type_label,
+                        "invoice_uploaded_by": user["full_name"],
+                    }).eq("job_id", int(bid)).execute()
+                    if f"bill_chk_{bid}" in st.session_state:
+                        del st.session_state[f"bill_chk_{bid}"]
+                st.session_state["bill_select_all_p"] = False
+                log_audit(
+                    user["user_id"],
+                    "BULK_JOB_SETTLED",
+                    f"Finalized & settled jobs ({invoice_type_label}): {target_ids}",
+                )
+                st.session_state["bill_toast_msg"] = (
+                    f"{len(target_ids)} jobsheet(s) finalized under {invoice_type_label} and moved to Settled."
+                )
+                st.rerun()
+            except Exception as e:
+                st.error(f"Bulk settlement failed: {e}")
+
         # Bulk Actions Bar
         bbar1, bbar2 = st.columns([5, 5])
         with bbar1:
             st.caption(f"Showing **{start_p + 1 if total_rec_p else 0} to {end_p}** of **{total_rec_p}** pending billing orders")
         with bbar2:
             if selected_pending_ids:
-                with st.popover(f"Bulk Settle ({len(selected_pending_ids)})", use_container_width=True):
-                    st.markdown(f"**Settle {len(selected_pending_ids)} selected order(s) as Non-GST?**")
-                    if st.button("Confirm Bulk Settlement", key="btn_bulk_settle", type="primary", use_container_width=True):
-                        _clear_active_modals()
-                        try:
-                            for bid in selected_pending_ids:
-                                supabase.table("jobs").update({
-                                    "current_stage": "SETTLED",
-                                    "is_billed": True,
-                                    "billing_type": "NON-GST",
-                                    "invoice_uploaded_by": user["full_name"]
-                                }).eq("job_id", int(bid)).execute()
-                                if f"bill_chk_{bid}" in st.session_state:
-                                    del st.session_state[f"bill_chk_{bid}"]
-                            log_audit(user["user_id"], "BULK_JOB_SETTLED", f"Settled jobs: {selected_pending_ids}")
-                            st.session_state["bill_toast_msg"] = f"{len(selected_pending_ids)} order(s) marked as Settled."
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"Bulk settlement failed: {e}")
+                btn_gst_col, btn_nongst_col = st.columns(2)
+                with btn_gst_col:
+                    if st.button(
+                        f"GST Invoice ({len(selected_pending_ids)})",
+                        key="btn_bulk_settle_gst",
+                        type="primary",
+                        use_container_width=True,
+                    ):
+                        _bulk_finalize_billing(selected_pending_ids, "GST")
+                with btn_nongst_col:
+                    if st.button(
+                        f"Non-GST Invoice ({len(selected_pending_ids)})",
+                        key="btn_bulk_settle_nongst",
+                        type="secondary",
+                        use_container_width=True,
+                    ):
+                        _bulk_finalize_billing(selected_pending_ids, "NON-GST")
 
         if not page_pending:
             st.info("No jobs pending billing review.")
         else:
-            # Table Header
-            st.markdown("""
-                <div class="adnet-table-header" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin-bottom: 8px;">
-                    <div style="display: grid; grid-template-columns: 0.4fr 1.2fr 1fr 1.8fr 1.6fr 1.1fr 1.2fr 1.7fr; align-items: center; gap: 8px;">
-                        <div class="tbl-cell-header">&nbsp;</div>
-                        <div class="tbl-cell-header">Job No.</div>
-                        <div class="tbl-cell-header">Date</div>
-                        <div class="tbl-cell-header">Client</div>
-                        <div class="tbl-cell-header">Contact</div>
-                        <div class="tbl-cell-header">Delivery Date</div>
-                        <div class="tbl-cell-header" style="text-align: right;">Total Value</div>
-                        <div class="tbl-cell-header" style="text-align: center;">Action</div>
-                    </div>
-                </div>
-            """, unsafe_allow_html=True)
+            # Table Header with Select All Checkbox
+            page_p_jids = [j["job_id"] for j in page_pending]
+            all_p_selected = bool(page_p_jids) and all(
+                st.session_state.get(f"bill_chk_{jid}", False) for jid in page_p_jids
+            )
+            st.session_state["bill_select_all_p"] = all_p_selected
+
+            def _on_bill_select_all_p(target_jids=page_p_jids):
+                _clear_active_modals()
+                checked = bool(st.session_state.get("bill_select_all_p", False))
+                for jid_item in target_jids:
+                    st.session_state[f"bill_chk_{jid_item}"] = checked
+
+            with st.container(border=True):
+                h_chk, h_no, h_date, h_client, h_contact, h_due, h_val, h_act = st.columns(
+                    [0.4, 1.2, 1, 1.8, 1.6, 1.1, 1.2, 1.7],
+                    vertical_alignment="center",
+                )
+                with h_chk:
+                    st.checkbox(
+                        "Select All",
+                        key="bill_select_all_p",
+                        label_visibility="collapsed",
+                        help="Select or deselect all pending jobs on this page",
+                        on_change=_on_bill_select_all_p,
+                        args=(page_p_jids,),
+                    )
+                with h_no:
+                    st.markdown('<div class="tbl-cell-header">Job No.</div>', unsafe_allow_html=True)
+                with h_date:
+                    st.markdown('<div class="tbl-cell-header">Date</div>', unsafe_allow_html=True)
+                with h_client:
+                    st.markdown('<div class="tbl-cell-header">Client</div>', unsafe_allow_html=True)
+                with h_contact:
+                    st.markdown('<div class="tbl-cell-header">Contact</div>', unsafe_allow_html=True)
+                with h_due:
+                    st.markdown('<div class="tbl-cell-header">Delivery Date</div>', unsafe_allow_html=True)
+                with h_val:
+                    st.markdown('<div class="tbl-cell-header" style="text-align: right;">Total Value</div>', unsafe_allow_html=True)
+                with h_act:
+                    st.markdown('<div class="tbl-cell-header" style="text-align: center;">Action</div>', unsafe_allow_html=True)
 
             def _open_bill_modal(target_jid):
                 st.session_state["view_bill_job_id"] = target_jid
@@ -489,21 +538,48 @@ def render(user):
         if not page_settled:
             st.info("No settled jobs recorded.")
         else:
-            # Table Header for Settled Archive
-            st.markdown("""
-                <div class="adnet-table-header" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin-bottom: 8px;">
-                    <div style="display: grid; grid-template-columns: 0.4fr 1.2fr 1fr 1.8fr 1.6fr 1.1fr 1.2fr 1.7fr; align-items: center; gap: 8px;">
-                        <div class="tbl-cell-header">&nbsp;</div>
-                        <div class="tbl-cell-header">Job No.</div>
-                        <div class="tbl-cell-header">Date</div>
-                        <div class="tbl-cell-header">Client</div>
-                        <div class="tbl-cell-header">Contact</div>
-                        <div class="tbl-cell-header">Type</div>
-                        <div class="tbl-cell-header" style="text-align: right;">Total Value</div>
-                        <div class="tbl-cell-header" style="text-align: center;">Action</div>
-                    </div>
-                </div>
-            """, unsafe_allow_html=True)
+            # Table Header for Settled Archive with Select All Checkbox
+            page_s_jids = [sj["job_id"] for sj in page_settled]
+            all_s_selected = bool(page_s_jids) and all(
+                st.session_state.get(f"settled_chk_{jid}", False) for jid in page_s_jids
+            )
+            st.session_state["bill_select_all_s"] = all_s_selected
+
+            def _on_bill_select_all_s(target_jids=page_s_jids):
+                _clear_active_modals()
+                checked = bool(st.session_state.get("bill_select_all_s", False))
+                for jid_item in target_jids:
+                    st.session_state[f"settled_chk_{jid_item}"] = checked
+
+            with st.container(border=True):
+                sh_chk, sh_no, sh_date, sh_client, sh_contact, sh_type, sh_val, sh_act = st.columns(
+                    [0.4, 1.2, 1, 1.8, 1.6, 1.1, 1.2, 1.7],
+                    vertical_alignment="center",
+                )
+                with sh_chk:
+                    st.checkbox(
+                        "Select All",
+                        key="bill_select_all_s",
+                        label_visibility="collapsed",
+                        help="Select or deselect all settled jobs on this page",
+                        on_change=_on_bill_select_all_s,
+                        args=(page_s_jids,),
+                    )
+                with sh_no:
+                    st.markdown('<div class="tbl-cell-header">Job No.</div>', unsafe_allow_html=True)
+                with sh_date:
+                    st.markdown('<div class="tbl-cell-header">Date</div>', unsafe_allow_html=True)
+                with sh_client:
+                    st.markdown('<div class="tbl-cell-header">Client</div>', unsafe_allow_html=True)
+                with sh_contact:
+                    st.markdown('<div class="tbl-cell-header">Contact</div>', unsafe_allow_html=True)
+                with sh_type:
+                    st.markdown('<div class="tbl-cell-header">Type</div>', unsafe_allow_html=True)
+                with sh_val:
+                    st.markdown('<div class="tbl-cell-header" style="text-align: right;">Total Value</div>', unsafe_allow_html=True)
+                with sh_act:
+                    st.markdown('<div class="tbl-cell-header" style="text-align: center;">Action</div>', unsafe_allow_html=True)
+```[cite: 12]
 
             def _open_settled_modal(target_jid):
                 st.session_state["view_settled_job_id"] = target_jid
