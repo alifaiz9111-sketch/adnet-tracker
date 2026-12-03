@@ -641,7 +641,7 @@ def render(user):
                         key="s_baddr",
                     ).strip()
                 with r2_c2:
-                    due_date = st.date_input("Target Date *", min_value=date.today(), key="s_due")
+                    due_date = st.date_input("Due Date *", min_value=date.today(), key="s_due")
                 with r2_c3:
                     routed_desk = st.selectbox(
                         "Target Floor*",
