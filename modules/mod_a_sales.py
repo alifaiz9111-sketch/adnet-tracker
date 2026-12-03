@@ -624,11 +624,12 @@ def render(user):
                     billing_choice = st.radio(
                         "Billing Classification *",
                         options=["Non-GST Invoice", "GST Invoice"],
-                        index=0,
                         horizontal=True,
                         key="s_billing_mode",
                     )
-                    is_gst = "GST Invoice" in billing_choice
+                    is_gst = billing_choice == "GST Invoice"
+                    if not is_gst:
+                        st.session_state["s_gstin"] = ""
                 with r1_c2:
                     st.text_input("Jobsheet Number *", key="s_manual_job_no", placeholder="e.g. 1081")
 
