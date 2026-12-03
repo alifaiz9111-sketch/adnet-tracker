@@ -1,10 +1,10 @@
+from datetime import date
+import pandas as pd
 import streamlit as st
 from database import supabase, get_job_items, log_audit
 
-# ALI Theme: Unified Font, Size & Color across Main View and All Dialogs
 _UNIFORM_MODULE_CSS = """
     <style>
-    /* Base uniform typography for main view and modals */
     div[data-testid="stAppViewContainer"] .main p,
     div[data-testid="stAppViewContainer"] .main span,
     div[data-testid="stAppViewContainer"] .main label,
@@ -30,7 +30,6 @@ _UNIFORM_MODULE_CSS = """
         color: #1e293b !important;
     }
 
-    /* Unified Section & Dialog Subheaders */
     div[data-testid="stAppViewContainer"] .main h3,
     div[data-testid="stAppViewContainer"] .main h4,
     div[data-testid="stAppViewContainer"] .main h5,
@@ -43,7 +42,6 @@ _UNIFORM_MODULE_CSS = """
         color: #1e293b !important;
     }
 
-    /* Keep primary action buttons readable */
     div[data-testid="stAppViewContainer"] .main button[kind="primary"] p,
     div[data-testid="stAppViewContainer"] .main button[kind="primary"] span,
     div[data-testid="stDialog"] button[kind="primary"] p,
@@ -53,7 +51,6 @@ _UNIFORM_MODULE_CSS = """
         font-weight: 600 !important;
     }
 
-    /* Table Header & Cell Styles */
     .tbl-cell-header {
         font-size: 13px !important;
         font-family: inherit !important;
@@ -63,7 +60,6 @@ _UNIFORM_MODULE_CSS = """
         text-transform: uppercase;
     }
 
-    /* Checkbox & Dropdown Vertical Alignment inside 38px rows */
     div[data-testid="stCheckbox"] {
         display: flex;
         align-items: center;
@@ -79,7 +75,6 @@ _UNIFORM_MODULE_CSS = """
         margin-bottom: 0 !important;
     }
 
-    /* Flat clickable text styling in Table (tertiary only, preserves secondary button borders) */
     div[data-testid="stHorizontalBlock"] button[kind="tertiary"] {
         border: none !important;
         background: transparent !important;
@@ -112,546 +107,430 @@ _UNIFORM_MODULE_CSS = """
 
 
 def _clear_active_modals():
-    st.session_state["view_bill_job_id"] = None
-    st.session_state["view_settled_job_id"] = None
+    st.session_state["fb_view_job_id"] = None
+    st.session_state["fb_view_modal_mode"] = None
 
 
-@st.dialog("Billing & Settlement Review")
-def show_billing_details_modal(job, items, user):
-    """Full detail modal opened when clicking any row in Pending Billing Review."""
+def _assign_non_gst_and_finalize(job_id: int, job_no: str, user: dict, inv_link: str = ""):
+    payload = {
+        "current_stage": "SETTLED",
+        "is_billed": True,
+        "billing_type": "NON-GST",
+        "invoice_file_url": inv_link.strip() if inv_link else None,
+        "invoice_uploaded_by": user["full_name"],
+    }
+    supabase.table("jobs").update(payload).eq("job_id", int(job_id)).execute()
+    log_audit(user["user_id"], "NONGST_BILL_FINALIZED", f"Auto-finalized NON-GST bill for JOB-{job_no}")
+
+
+def _assign_gst_for_ca(job_id: int, job_no: str, user: dict, inv_link: str = ""):
+    payload = {
+        "current_stage": "CA_AUDIT",
+        "is_billed": False,
+        "billing_type": "GST",
+        "invoice_file_url": inv_link.strip() if inv_link else None,
+        "invoice_uploaded_by": user["full_name"],
+    }
+    supabase.table("jobs").update(payload).eq("job_id", int(job_id)).execute()
+    log_audit(user["user_id"], "GST_BILL_ASSIGNED", f"Assigned JOB-{job_no} to GST / CA desk")
+
+
+@st.dialog("Final Billing Review")
+def _show_billing_modal(job, items, user):
     st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
     jid = job["job_id"]
     job_no = job.get("job_no", str(jid))
     total_val = sum(float(it.get("amount", 0) or 0) for it in items)
 
-    st.markdown(f"### Billing Review Sheet: #{job_no}")
+    st.markdown(f"### JOB-{job_no} — {job.get('client_name', 'N/A')}")
     st.caption(
-        f"**Client:** {job.get('client_name')} | "
-        f"**Contact:** {job.get('contact_person') or 'N/A'} ({job.get('contact_phone') or 'N/A'}) | "
-        f"**Booked By:** {job.get('order_taken_by') or 'N/A'}"
+        f"**Stage:** `{job.get('current_stage')}` | "
+        f"**Type:** `{job.get('billing_type') or 'UNASSIGNED'}` | "
+        f"**Challan:** `{job.get('challan_no') or 'N/A'}`"
     )
 
-    if job.get("challan_no"):
-        st.markdown(f"**Challan No:** `{job.get('challan_no')}`")
+    for idx, it in enumerate(items, 1):
+        with st.container(border=True):
+            st.markdown(
+                f"**{idx}. {it.get('item_name', 'Item')}** "
+                f"({it.get('quantity')} {it.get('unit', 'Pcs')}) — ₹{float(it.get('amount', 0) or 0):,.2f}"
+            )
+            if it.get("specifications"):
+                st.caption(f"Specs: {it.get('specifications')}")
 
-    st.markdown("##### Delivered Items Checklist")
-    if not items:
-        st.info("No line items logged for this order.")
-    else:
-        for idx, it in enumerate(items, 1):
-            del_status = "Delivered" if it.get("is_delivered") else "Pending"
-            with st.container(border=True):
-                st.markdown(f"**{idx}. {it.get('item_name', 'Item')}** ({it.get('quantity')} {it.get('unit', 'Pcs')}) — Status: `{del_status}`")
-                if it.get("specifications"):
-                    st.caption(f"**Specs:** {it.get('specifications')}")
+    st.markdown(f"#### Total Value: ₹ {total_val:,.2f}")
 
-    st.markdown(f"#### Total Order Value: ₹ {total_val:,.2f}")
-    st.markdown("---")
-    st.markdown("##### Finalize & Settle Invoice")
-
-    bill_type = st.radio("Classification", ["Non-GST", "GST"], key=f"dlg_bt_{jid}", horizontal=True)
-    inv_link = st.text_input("Invoice Document Link (Optional)", placeholder="https://...", key=f"dlg_inv_{jid}")
-
-    if st.button("Complete & Settle Job", key=f"dlg_btn_set_{jid}", type="primary", use_container_width=True):
-        try:
-            update_data = {
-                "current_stage": "SETTLED",
-                "is_billed": True,
-                "billing_type": bill_type.upper(),
-                "invoice_file_url": inv_link.strip() if inv_link else None,
-                "invoice_uploaded_by": user["full_name"]
-            }
-            supabase.table("jobs").update(update_data).eq("job_id", int(jid)).execute()
-            log_audit(user["user_id"], "JOB_SETTLED", f"Finalized and settled JOB-{job_no}")
-            st.session_state["view_bill_job_id"] = None
-            st.session_state["bill_toast_msg"] = f"Job #{job_no} marked as Settled."
-            st.rerun()
-        except Exception as e:
-            st.error(f"Error settling job: {e}")
-
-    st.markdown("---")
-    if st.button("Close View", use_container_width=True, key=f"dlg_close_bill_{jid}"):
-        st.session_state["view_bill_job_id"] = None
-        st.rerun()
-
-
-@st.dialog("Settled Job Archive Details")
-def show_settled_details_modal(job, items):
-    """Full detail modal opened when clicking any row in Settled Jobs Archive."""
-    st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
-    jid = job["job_id"]
-    job_no = job.get("job_no", str(jid))
-    total_val = sum(float(it.get("amount", 0) or 0) for it in items)
-    b_type = job.get("billing_type", "NON-GST")
-
-    st.markdown(f"### Settled Archive Sheet: #{job_no} [{b_type}]")
-    st.caption(
-        f"**Client:** {job.get('client_name')} | "
-        f"**Contact:** {job.get('contact_person') or 'N/A'} ({job.get('contact_phone') or 'N/A'}) | "
-        f"**Billed By:** {job.get('invoice_uploaded_by') or 'Staff'}"
-    )
-
-    if job.get("challan_no"):
-        st.markdown(f"**Challan No:** `{job.get('challan_no')}`")
-
-    st.markdown("##### Settled Line Items")
-    if not items:
-        st.info("No line items found.")
-    else:
-        for idx, it in enumerate(items, 1):
-            with st.container(border=True):
-                st.markdown(f"**{idx}. {it.get('item_name')}** ({it.get('quantity')} {it.get('unit', 'Pcs')}) — Amount: ₹{float(it.get('amount', 0)):,.2f}")
-
-    st.markdown(f"#### Total Settled Value: ₹ {total_val:,.2f}")
+    if job.get("current_stage") == "BILLING_REVIEW":
+        st.markdown("---")
+        inv_link = st.text_input("Invoice Link (Optional)", placeholder="https://...", key=f"fb_dlg_inv_{jid}")
+        c_ngst, c_gst = st.columns(2)
+        with c_ngst:
+            if st.button("NON-GST (Auto Finalize)", key=f"fb_dlg_ngst_{jid}", type="primary", use_container_width=True):
+                _assign_non_gst_and_finalize(jid, job_no, user, inv_link)
+                st.session_state["fb_view_job_id"] = None
+                st.session_state["fb_toast_msg"] = f"JOB-{job_no} marked NON-GST and finalized."
+                st.rerun()
+        with c_gst:
+            if st.button("GST (Send to CA)", key=f"fb_dlg_gst_{jid}", type="secondary", use_container_width=True):
+                _assign_gst_for_ca(jid, job_no, user, inv_link)
+                st.session_state["fb_view_job_id"] = None
+                st.session_state["fb_toast_msg"] = f"JOB-{job_no} assigned as GST for CA."
+                st.rerun()
 
     if job.get("invoice_file_url"):
-        st.markdown("---")
         st.link_button("View Invoice Document", job["invoice_file_url"], use_container_width=True)
 
-    st.markdown("---")
-    if st.button("Close View", use_container_width=True, key=f"dlg_close_settled_{jid}"):
-        st.session_state["view_settled_job_id"] = None
+    if st.button("Close View", use_container_width=True, key=f"fb_dlg_close_{jid}"):
+        st.session_state["fb_view_job_id"] = None
         st.rerun()
+
+
+@st.dialog("CA GST Tax Breakdown")
+def _show_ca_gst_modal(job, items):
+    st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
+    jid = job["job_id"]
+    job_no = job.get("job_no", str(jid))
+    taxable_amt = sum(float(it.get("amount", 0) or 0) for it in items)
+    pos = str(job.get("place_of_supply") or "19 - West Bengal")
+    is_interstate = not pos.startswith("19")
+    tax_amt = round(taxable_amt * 0.18, 2)
+    gross_amt = taxable_amt + tax_amt
+
+    st.markdown(f"### GST Audit Sheet: JOB-{job_no}")
+    st.caption(
+        f"**Client:** {job.get('client_name')} | "
+        f"**GSTIN:** `{job.get('gstin') or 'NOT SPECIFIED'}` | "
+        f"**Place of Supply:** `{pos}`"
+    )
+
+    rows = []
+    for it in items:
+        amt = float(it.get("amount", 0) or 0)
+        item_tax = round(amt * 0.18, 2)
+        rows.append({
+            "Item": it.get("item_name"),
+            "Qty": f"{it.get('quantity')} {it.get('unit', 'Pcs')}",
+            "Taxable": f"{amt:,.2f}",
+            "CGST (9%)": "-" if is_interstate else f"{round(item_tax / 2, 2):,.2f}",
+            "SGST (9%)": "-" if is_interstate else f"{round(item_tax / 2, 2):,.2f}",
+            "IGST (18%)": f"{item_tax:,.2f}" if is_interstate else "-",
+            "Total": f"{amt + item_tax:,.2f}",
+        })
+
+    if rows:
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    st.markdown(
+        f"**Taxable:** `₹ {taxable_amt:,.2f}` | "
+        f"**GST (18%):** `₹ {tax_amt:,.2f}` | "
+        f"**Gross:** `₹ {gross_amt:,.2f}`"
+    )
+
+    if st.button("Close View", use_container_width=True, key=f"fb_ca_close_{jid}"):
+        st.session_state["fb_view_job_id"] = None
+        st.rerun()
+
+
+def _has_tab_permission(user: dict, perm_code: str) -> bool:
+    role = (user.get("account_type") or "").upper()
+    if role in {"SUPER_ADMIN", "CEO", "MANAGER"}:
+        return True
+    perms = user.get("permissions") or []
+    return perm_code in perms
 
 
 def render(user):
     st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
 
-    if st.session_state.get("bill_toast_msg"):
-        st.toast(st.session_state.pop("bill_toast_msg"))
-    if st.session_state.get("bill_err_msg"):
-        st.error(st.session_state.pop("bill_err_msg"))
+    if st.session_state.get("fb_toast_msg"):
+        st.toast(st.session_state.pop("fb_toast_msg"))
+    if st.session_state.get("fb_err_msg"):
+        st.error(st.session_state.pop("fb_err_msg"))
 
-    st.subheader("Module 7: Billing & Settlement Desk")
-    st.caption(f"Billing Officer: **{user['full_name']}** | Role: `{user.get('account_type')}`")
+    st.subheader("Final Billing")
+    st.caption(f"Billing & Audit Desk | User: **{user['full_name']}** | Role: `{user.get('account_type')}`")
 
-    tab_pending, tab_settled = st.tabs(["Pending Billing Review", "Settled Jobs Archive"])
+    can_view_nongst = _has_tab_permission(user, "BILL_NONGST_TAB")
+    can_view_gst_ca = _has_tab_permission(user, "BILL_GST_CA_TAB")
 
-    # --- TAB 1: PENDING BILLING REVIEW ---
-    with tab_pending:
-        try:
-            res = (
-                supabase.table("jobs")
-                .select("*")
-                .eq("current_stage", "BILLING_REVIEW")
-                .order("job_id", desc=True)
-                .execute()
-            )
-            jobs = res.data or []
-        except Exception as e:
-            st.error(f"Error fetching jobs: {e}")
-            jobs = []
+    tab_labels = ["Dispatch Bills (NON-GST / GST)"]
+    if can_view_nongst:
+        tab_labels.append("Finalized NON-GST Bills")
+    if can_view_gst_ca:
+        tab_labels.append("GST Bills (CA)")
 
-        # Top Filter Bar for Pending Review
-        with st.container(border=True):
-            f1, f2 = st.columns([7, 3])
-            with f1:
-                search_kw_p = st.text_input(
-                    "Search Pending Billing Orders",
-                    placeholder="Search Job No, Client, Contact...",
-                    key="bill_search_kw_p",
-                    on_change=_clear_active_modals,
-                ).strip().lower()
-            with f2:
-                st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-                if st.button("Reset", type="secondary", use_container_width=True, key="bill_reset_p"):
-                    _clear_active_modals()
-                    st.session_state["bill_search_kw_p"] = ""
-                    st.rerun()
+    tabs = st.tabs(tab_labels)
+    tab_dispatch = tabs[0]
+    idx_next = 1
+    tab_nongst = tabs[idx_next] if can_view_nongst else None
+    if can_view_nongst:
+        idx_next += 1
+    tab_gst_ca = tabs[idx_next] if can_view_gst_ca else None
 
-        filtered_pending = []
-        for j in jobs:
-            if search_kw_p:
-                comb = f"{j.get('job_no', '')} {j.get('client_name', '')} {j.get('contact_person', '')} {j.get('contact_phone', '')}".lower()
-                if search_kw_p not in comb:
-                    continue
-            filtered_pending.append(j)
+    try:
+        all_jobs_res = supabase.table("jobs").select("*").order("job_id", desc=True).execute()
+        all_jobs = all_jobs_res.data or []
+    except Exception as e:
+        st.error(f"Error loading jobs: {e}")
+        return
 
-        # Pagination for Pending
-        ROWS_PER_PAGE = 15
-        total_rec_p = len(filtered_pending)
-        total_pag_p = max(1, (total_rec_p + ROWS_PER_PAGE - 1) // ROWS_PER_PAGE)
+    # --- TAB 1: ALL BILLS FROM MOD_F_DISPATCH ---
+    with tab_dispatch:
+        dispatch_bills = [j for j in all_jobs if j.get("current_stage") == "BILLING_REVIEW"]
 
-        if "bill_page_p" not in st.session_state:
-            st.session_state.bill_page_p = 1
-        if st.session_state.bill_page_p > total_pag_p:
-            st.session_state.bill_page_p = total_pag_p
+        search_d = st.text_input(
+            "Search Dispatch Bills",
+            placeholder="Search Job No, Client, Contact...",
+            key="fb_search_d",
+            on_change=_clear_active_modals,
+        ).strip().lower()
 
-        curr_page_p = st.session_state.bill_page_p
-        start_p = (curr_page_p - 1) * ROWS_PER_PAGE
-        end_p = min(start_p + ROWS_PER_PAGE, total_rec_p)
-        page_pending = filtered_pending[start_p:end_p]
-
-        selected_pending_ids = [
-            j["job_id"] for j in page_pending
-            if st.session_state.get(f"bill_chk_{j['job_id']}", False)
+        filtered_d = [
+            j for j in dispatch_bills
+            if not search_d
+            or search_d in f"{j.get('job_no', '')} {j.get('client_name', '')} {j.get('contact_person', '')} {j.get('contact_phone', '')}".lower()
         ]
 
-        def _bulk_finalize_billing(target_ids, invoice_type_label):
-            _clear_active_modals()
-            try:
-                for bid in target_ids:
-                    supabase.table("jobs").update({
-                        "current_stage": "SETTLED",
-                        "is_billed": True,
-                        "billing_type": invoice_type_label,
-                        "invoice_uploaded_by": user["full_name"],
-                    }).eq("job_id", int(bid)).execute()
-                    if f"bill_chk_{bid}" in st.session_state:
-                        del st.session_state[f"bill_chk_{bid}"]
-                st.session_state["bill_select_all_p"] = False
-                log_audit(
-                    user["user_id"],
-                    "BULK_JOB_SETTLED",
-                    f"Finalized & settled jobs ({invoice_type_label}): {target_ids}",
-                )
-                st.session_state["bill_toast_msg"] = (
-                    f"{len(target_ids)} jobsheet(s) finalized under {invoice_type_label} and moved to Settled."
-                )
-                st.rerun()
-            except Exception as e:
-                st.error(f"Bulk settlement failed: {e}")
+        selected_d_ids = [
+            j["job_id"] for j in filtered_d
+            if st.session_state.get(f"fb_d_chk_{j['job_id']}", False)
+        ]
 
-        # Bulk Actions Bar
-        bbar1, bbar2 = st.columns([5, 5])
-        with bbar1:
-            st.caption(f"Showing **{start_p + 1 if total_rec_p else 0} to {end_p}** of **{total_rec_p}** pending billing orders")
-        with bbar2:
-            if selected_pending_ids:
-                btn_gst_col, btn_nongst_col = st.columns(2)
-                with btn_gst_col:
-                    if st.button(
-                        f"GST Invoice ({len(selected_pending_ids)})",
-                        key="btn_bulk_settle_gst",
-                        type="primary",
-                        use_container_width=True,
-                    ):
-                        _bulk_finalize_billing(selected_pending_ids, "GST")
-                with btn_nongst_col:
-                    if st.button(
-                        f"Non-GST Invoice ({len(selected_pending_ids)})",
-                        key="btn_bulk_settle_nongst",
-                        type="secondary",
-                        use_container_width=True,
-                    ):
-                        _bulk_finalize_billing(selected_pending_ids, "NON-GST")
+        if selected_d_ids:
+            b1, b2 = st.columns(2)
+            with b1:
+                if st.button(
+                    f"Mark NON-GST & Finalize ({len(selected_d_ids)})",
+                    key="fb_bulk_nongst",
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    try:
+                        for jid_sel in selected_d_ids:
+                            row_match = next((x for x in filtered_d if x["job_id"] == jid_sel), {})
+                            _assign_non_gst_and_finalize(jid_sel, str(row_match.get("job_no", jid_sel)), user)
+                            st.session_state.pop(f"fb_d_chk_{jid_sel}", None)
+                        st.session_state["fb_d_sel_all"] = False
+                        st.session_state["fb_toast_msg"] = f"{len(selected_d_ids)} bill(s) set to NON-GST and finalized."
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Failed bulk NON-GST assignment: {e}")
+            with b2:
+                if st.button(
+                    f"Assign GST for CA ({len(selected_d_ids)})",
+                    key="fb_bulk_gst",
+                    type="secondary",
+                    use_container_width=True,
+                ):
+                    try:
+                        for jid_sel in selected_d_ids:
+                            row_match = next((x for x in filtered_d if x["job_id"] == jid_sel), {})
+                            _assign_gst_for_ca(jid_sel, str(row_match.get("job_no", jid_sel)), user)
+                            st.session_state.pop(f"fb_d_chk_{jid_sel}", None)
+                        st.session_state["fb_d_sel_all"] = False
+                        st.session_state["fb_toast_msg"] = f"{len(selected_d_ids)} bill(s) assigned as GST for CA."
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Failed bulk GST assignment: {e}")
 
-        if not page_pending:
-            st.info("No jobs pending billing review.")
+        if not filtered_d:
+            st.info("No bills from Dispatch awaiting billing classification.")
         else:
-            # Table Header with Select All Checkbox
-            page_p_jids = [j["job_id"] for j in page_pending]
-            all_p_selected = bool(page_p_jids) and all(
-                st.session_state.get(f"bill_chk_{jid}", False) for jid in page_p_jids
+            d_jids = [j["job_id"] for j in filtered_d]
+            st.session_state["fb_d_sel_all"] = bool(d_jids) and all(
+                st.session_state.get(f"fb_d_chk_{x}", False) for x in d_jids
             )
-            st.session_state["bill_select_all_p"] = all_p_selected
 
-            def _on_bill_select_all_p(target_jids=page_p_jids):
+            def _on_d_sel_all(ids=d_jids):
                 _clear_active_modals()
-                checked = bool(st.session_state.get("bill_select_all_p", False))
-                for jid_item in target_jids:
-                    st.session_state[f"bill_chk_{jid_item}"] = checked
+                val = bool(st.session_state.get("fb_d_sel_all", False))
+                for x in ids:
+                    st.session_state[f"fb_d_chk_{x}"] = val
 
             with st.container(border=True):
-                h_chk, h_no, h_date, h_client, h_contact, h_due, h_val, h_act = st.columns(
-                    [0.4, 1.2, 1, 1.8, 1.6, 1.1, 1.2, 1.7],
-                    vertical_alignment="center",
-                )
-                with h_chk:
-                    st.checkbox(
-                        "Select All",
-                        key="bill_select_all_p",
-                        label_visibility="collapsed",
-                        help="Select or deselect all pending jobs on this page",
-                        on_change=_on_bill_select_all_p,
-                        args=(page_p_jids,),
-                    )
-                with h_no:
+                hc, hn, hd, hcl, hv, ha = st.columns([0.4, 1.1, 1.0, 2.2, 1.3, 2.2], vertical_alignment="center")
+                with hc:
+                    st.checkbox("Select All", key="fb_d_sel_all", label_visibility="collapsed", on_change=_on_d_sel_all, args=(d_jids,))
+                with hn:
                     st.markdown('<div class="tbl-cell-header">Job No.</div>', unsafe_allow_html=True)
-                with h_date:
+                with hd:
                     st.markdown('<div class="tbl-cell-header">Date</div>', unsafe_allow_html=True)
-                with h_client:
+                with hcl:
                     st.markdown('<div class="tbl-cell-header">Client</div>', unsafe_allow_html=True)
-                with h_contact:
-                    st.markdown('<div class="tbl-cell-header">Contact</div>', unsafe_allow_html=True)
-                with h_due:
-                    st.markdown('<div class="tbl-cell-header">Delivery Date</div>', unsafe_allow_html=True)
-                with h_val:
-                    st.markdown('<div class="tbl-cell-header" style="text-align: right;">Total Value</div>', unsafe_allow_html=True)
-                with h_act:
-                    st.markdown('<div class="tbl-cell-header" style="text-align: center;">Action</div>', unsafe_allow_html=True)
+                with hv:
+                    st.markdown('<div class="tbl-cell-header" style="text-align: right;">Amount</div>', unsafe_allow_html=True)
+                with ha:
+                    st.markdown('<div class="tbl-cell-header" style="text-align: center;">Billing Type</div>', unsafe_allow_html=True)
 
-            def _open_bill_modal(target_jid):
-                st.session_state["view_bill_job_id"] = target_jid
+            def _open_fb_view(target_id):
+                st.session_state["fb_view_job_id"] = target_id
+                st.session_state["fb_view_modal_mode"] = "billing"
 
-            for job in page_pending:
-                jid = job["job_id"]
-                job_no = job.get("job_no", str(jid))
-                created_date = str(job.get("created_at", ""))[:10] or "N/A"
-                client_name = job.get("client_name") or "N/A"
-                contact_p = job.get("contact_person") or "N/A"
-                contact_ph = job.get("contact_phone") or "N/A"
-                due_date_str = str(job.get("due_date") or "N/A")
+            for j in filtered_d:
+                jid = j["job_id"]
+                job_no = j.get("job_no", str(jid))
+                cdate = str(j.get("created_at", ""))[:10] or "N/A"
+                cname = j.get("client_name") or "N/A"
+                amt = sum(float(it.get("amount", 0) or 0) for it in (get_job_items(jid) or []))
 
-                items = get_job_items(jid) or []
-                total_val = sum(float(it.get("amount", 0) or 0) for it in items)
-                contact_label = f"{contact_p} ({contact_ph})" if contact_ph != "N/A" else contact_p
-                val_label = f"₹ {total_val:,.2f}"
-
-                r_chk, r_no, r_date, r_client, r_contact, r_due, r_val, r_act = st.columns(
-                    [0.4, 1.2, 1, 1.8, 1.6, 1.1, 1.2, 1.7],
-                    vertical_alignment="center",
-                )
-
-                with r_chk:
-                    st.checkbox(
-                        " ",
-                        key=f"bill_chk_{jid}",
-                        label_visibility="collapsed",
-                        on_change=_clear_active_modals,
-                    )
-
-                with r_no:
-                    st.button(f"JOB-{job_no}", key=f"bill_btn_{jid}", type="tertiary", help="Click to view details & settle", on_click=_open_bill_modal, args=(jid,))
-                with r_date:
-                    st.button(created_date, key=f"bill_dt_{jid}", type="tertiary", on_click=_open_bill_modal, args=(jid,))
-                with r_client:
-                    st.button(client_name, key=f"bill_cl_{jid}", type="tertiary", help=client_name, on_click=_open_bill_modal, args=(jid,))
-                with r_contact:
-                    st.button(contact_label, key=f"bill_cp_{jid}", type="tertiary", help=contact_label, on_click=_open_bill_modal, args=(jid,))
-                with r_due:
-                    st.button(due_date_str, key=f"bill_due_{jid}", type="tertiary", on_click=_open_bill_modal, args=(jid,))
-                with r_val:
-                    st.button(val_label, key=f"bill_val_{jid}", type="tertiary", on_click=_open_bill_modal, args=(jid,))
-
-                with r_act:
-                    def _on_bill_action_change(target_job=job):
-                        t_jid = target_job["job_id"]
-                        choice = st.session_state.get(f"act_bill_{t_jid}")
-                        if choice == "Finalize & Settle":
-                            st.session_state["view_bill_job_id"] = t_jid
-                        st.session_state[f"act_bill_{t_jid}"] = "Select Action"
+                rc, rn, rd, rcl, rv, ra = st.columns([0.4, 1.1, 1.0, 2.2, 1.3, 2.2], vertical_alignment="center")
+                with rc:
+                    st.checkbox(" ", key=f"fb_d_chk_{jid}", label_visibility="collapsed", on_change=_clear_active_modals)
+                with rn:
+                    st.button(f"JOB-{job_no}", key=f"fb_d_no_{jid}", type="tertiary", on_click=_open_fb_view, args=(jid,))
+                with rd:
+                    st.button(cdate, key=f"fb_d_dt_{jid}", type="tertiary", on_click=_open_fb_view, args=(jid,))
+                with rcl:
+                    st.button(cname, key=f"fb_d_cl_{jid}", type="tertiary", on_click=_open_fb_view, args=(jid,))
+                with rv:
+                    st.button(f"₹ {amt:,.2f}", key=f"fb_d_val_{jid}", type="tertiary", on_click=_open_fb_view, args=(jid,))
+                with ra:
+                    def _on_type_pick(row=j):
+                        tid = row["job_id"]
+                        tno = str(row.get("job_no", tid))
+                        pick = st.session_state.get(f"fb_type_sel_{tid}")
+                        if pick == "NON-GST":
+                            _assign_non_gst_and_finalize(tid, tno, user)
+                            st.session_state["fb_toast_msg"] = f"JOB-{tno} set to NON-GST and finalized."
+                        elif pick == "GST":
+                            _assign_gst_for_ca(tid, tno, user)
+                            st.session_state["fb_toast_msg"] = f"JOB-{tno} set to GST for CA."
+                        st.session_state[f"fb_type_sel_{tid}"] = "Select Type"
 
                     st.selectbox(
-                        "Action",
-                        options=["Select Action", "Finalize & Settle"],
+                        "Billing Type",
+                        options=["Select Type", "NON-GST", "GST"],
                         index=0,
-                        key=f"act_bill_{jid}",
+                        key=f"fb_type_sel_{jid}",
                         label_visibility="collapsed",
-                        on_change=_on_bill_action_change,
-                        args=(job,),
+                        on_change=_on_type_pick,
+                        args=(j,),
                     )
 
                 st.markdown("<hr style='margin: 4px 0 8px 0; border: none; border-top: 1px solid #edf2f7;' />", unsafe_allow_html=True)
 
-        # Modal trigger for Pending tab
-        view_bill_jid = st.session_state.get("view_bill_job_id")
-        if view_bill_jid:
-            job_match = next((j for j in jobs if j["job_id"] == view_bill_jid), None)
-            if job_match:
-                job_match_items = get_job_items(view_bill_jid) or []
-                show_billing_details_modal(job_match, job_match_items, user)
+    # --- TAB 2: FINALIZED NON-GST BILLS ---
+    if tab_nongst is not None:
+        with tab_nongst:
+            nongst_bills = [
+                j for j in all_jobs
+                if (j.get("billing_type") or "").upper() == "NON-GST"
+                and (j.get("current_stage") == "SETTLED" or bool(j.get("is_billed")))
+            ]
 
-        # Pagination controls for Pending
-        if total_pag_p > 1:
-            st.markdown("<br>", unsafe_allow_html=True)
-            pc1, pc2, pc3, pc4, pc5 = st.columns([2, 1, 2, 1, 2])
-            with pc2:
-                if st.button("◀ Previous", disabled=(curr_page_p <= 1), use_container_width=True, key="bill_p_prev"):
-                    _clear_active_modals()
-                    st.session_state.bill_page_p = max(1, curr_page_p - 1)
-                    st.rerun()
-            with pc3:
-                st.markdown(f"<div style='text-align: center; padding-top: 6px; font-size: 14px; font-weight: 600; color: #475569;'>Page {curr_page_p} of {total_pag_p}</div>", unsafe_allow_html=True)
-            with pc4:
-                if st.button("Next ▶", disabled=(curr_page_p >= total_pag_p), use_container_width=True, key="bill_p_next"):
-                    _clear_active_modals()
-                    st.session_state.bill_page_p = min(total_pag_p, curr_page_p + 1)
-                    st.rerun()
+            search_ng = st.text_input(
+                "Search Finalized NON-GST Bills",
+                placeholder="Search Job No, Client...",
+                key="fb_search_ng",
+                on_change=_clear_active_modals,
+            ).strip().lower()
 
-    # --- TAB 2: SETTLED JOBS ARCHIVE ---
-    with tab_settled:
-        try:
-            res_settled = (
-                supabase.table("jobs")
-                .select("*")
-                .eq("current_stage", "SETTLED")
-                .order("job_id", desc=True)
-                .execute()
-            )
-            settled_jobs = res_settled.data or []
-        except Exception:
-            settled_jobs = []
+            filtered_ng = [
+                j for j in nongst_bills
+                if not search_ng
+                or search_ng in f"{j.get('job_no', '')} {j.get('client_name', '')}".lower()
+            ]
 
-        # Top Filter Bar for Settled Archive
-        with st.container(border=True):
-            sf1, sf2 = st.columns([7, 3])
-            with sf1:
-                search_kw_s = st.text_input(
-                    "Search Settled Archive",
-                    placeholder="Search Job No, Client, Contact...",
-                    key="bill_search_kw_s",
-                    on_change=_clear_active_modals,
-                ).strip().lower()
-            with sf2:
-                st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-                if st.button("Reset", type="secondary", use_container_width=True, key="bill_reset_s"):
-                    _clear_active_modals()
-                    st.session_state["bill_search_kw_s"] = ""
-                    st.rerun()
+            if not filtered_ng:
+                st.info("No finalized NON-GST bills yet.")
+            else:
+                for j in filtered_ng:
+                    jid = j["job_id"]
+                    job_no = j.get("job_no", str(jid))
+                    cname = j.get("client_name") or "N/A"
+                    amt = sum(float(it.get("amount", 0) or 0) for it in (get_job_items(jid) or []))
+                    with st.container(border=True):
+                        c1, c2, c3, c4 = st.columns([1.5, 3, 1.5, 1.5], vertical_alignment="center")
+                        with c1:
+                            st.markdown(f"**JOB-{job_no}**")
+                        with c2:
+                            st.markdown(cname)
+                        with c3:
+                            st.markdown(f"**₹ {amt:,.2f}**")
+                        with c4:
+                            st.caption("Finalized • NON-GST")
 
-        filtered_settled = []
-        for sj in settled_jobs:
-            if search_kw_s:
-                comb_s = f"{sj.get('job_no', '')} {sj.get('client_name', '')} {sj.get('contact_person', '')} {sj.get('contact_phone', '')}".lower()
-                if search_kw_s not in comb_s:
-                    continue
-            filtered_settled.append(sj)
+    # --- TAB 3: GST BILLS (CA) ---
+    if tab_gst_ca is not None:
+        with tab_gst_ca:
+            gst_bills = [
+                j for j in all_jobs
+                if (j.get("billing_type") or "").upper() == "GST"
+            ]
 
-        # Pagination for Settled
-        total_rec_s = len(filtered_settled)
-        total_pag_s = max(1, (total_rec_s + ROWS_PER_PAGE - 1) // ROWS_PER_PAGE)
+            if not gst_bills:
+                st.info("No GST bills assigned for CA.")
+            else:
+                export_rows = []
+                for j in gst_bills:
+                    items = get_job_items(j["job_id"])
+                    taxable_amt = sum(float(it.get("amount", 0) or 0) for it in items)
+                    pos = str(j.get("place_of_supply") or "19 - West Bengal")
+                    is_interstate = not pos.startswith("19")
+                    tax_amt = round(taxable_amt * 0.18, 2)
+                    export_rows.append({
+                        "Job #": j.get("job_no"),
+                        "Client Name": j.get("client_name"),
+                        "GSTIN": j.get("gstin") or "N/A",
+                        "Place of Supply": pos,
+                        "Taxable Amount": taxable_amt,
+                        "CGST (9%)": 0.0 if is_interstate else round(tax_amt / 2, 2),
+                        "SGST (9%)": 0.0 if is_interstate else round(tax_amt / 2, 2),
+                        "IGST (18%)": tax_amt if is_interstate else 0.0,
+                        "Total Invoice Value": taxable_amt + tax_amt,
+                        "Status": "Completed" if j.get("is_billed") else "Pending CA Audit",
+                    })
 
-        if "bill_page_s" not in st.session_state:
-            st.session_state.bill_page_s = 1
-        if st.session_state.bill_page_s > total_pag_s:
-            st.session_state.bill_page_s = total_pag_s
-
-        curr_page_s = st.session_state.bill_page_s
-        start_s = (curr_page_s - 1) * ROWS_PER_PAGE
-        end_s = min(start_s + ROWS_PER_PAGE, total_rec_s)
-        page_settled = filtered_settled[start_s:end_s]
-
-        selected_settled_ids = [
-            sj["job_id"] for sj in page_settled
-            if st.session_state.get(f"settled_chk_{sj['job_id']}", False)
-        ]
-
-        # Settled Bulk Bar
-        sbar1, sbar2 = st.columns([5, 5])
-        with sbar1:
-            st.caption(f"Showing **{start_s + 1 if total_rec_s else 0} to {end_s}** of **{total_rec_s}** settled archive records")
-        with sbar2:
-            if selected_settled_ids:
-                st.caption(f"Selected: {len(selected_settled_ids)} settled job(s)")
-
-        if not page_settled:
-            st.info("No settled jobs recorded.")
-        else:
-            # Table Header for Settled Archive with Select All Checkbox
-            page_s_jids = [sj["job_id"] for sj in page_settled]
-            all_s_selected = bool(page_s_jids) and all(
-                st.session_state.get(f"settled_chk_{jid}", False) for jid in page_s_jids
-            )
-            st.session_state["bill_select_all_s"] = all_s_selected
-
-            def _on_bill_select_all_s(target_jids=page_s_jids):
-                _clear_active_modals()
-                checked = bool(st.session_state.get("bill_select_all_s", False))
-                for jid_item in target_jids:
-                    st.session_state[f"settled_chk_{jid_item}"] = checked
-
-            with st.container(border=True):
-                sh_chk, sh_no, sh_date, sh_client, sh_contact, sh_type, sh_val, sh_act = st.columns(
-                    [0.4, 1.2, 1, 1.8, 1.6, 1.1, 1.2, 1.7],
-                    vertical_alignment="center",
-                )
-                with sh_chk:
-                    st.checkbox(
-                        "Select All",
-                        key="bill_select_all_s",
-                        label_visibility="collapsed",
-                        help="Select or deselect all settled jobs on this page",
-                        on_change=_on_bill_select_all_s,
-                        args=(page_s_jids,),
-                    )
-                with sh_no:
-                    st.markdown('<div class="tbl-cell-header">Job No.</div>', unsafe_allow_html=True)
-                with sh_date:
-                    st.markdown('<div class="tbl-cell-header">Date</div>', unsafe_allow_html=True)
-                with sh_client:
-                    st.markdown('<div class="tbl-cell-header">Client</div>', unsafe_allow_html=True)
-                with sh_contact:
-                    st.markdown('<div class="tbl-cell-header">Contact</div>', unsafe_allow_html=True)
-                with sh_type:
-                    st.markdown('<div class="tbl-cell-header">Type</div>', unsafe_allow_html=True)
-                with sh_val:
-                    st.markdown('<div class="tbl-cell-header" style="text-align: right;">Total Value</div>', unsafe_allow_html=True)
-                with sh_act:
-                    st.markdown('<div class="tbl-cell-header" style="text-align: center;">Action</div>', unsafe_allow_html=True)
-
-            def _open_settled_modal(target_jid):
-                st.session_state["view_settled_job_id"] = target_jid
-
-            for sj in page_settled:
-                jid = sj["job_id"]
-                job_no = sj.get("job_no", str(jid))
-                created_date = str(sj.get("created_at", ""))[:10] or "N/A"
-                client_name = sj.get("client_name") or "N/A"
-                contact_p = sj.get("contact_person") or "N/A"
-                contact_ph = sj.get("contact_phone") or "N/A"
-                b_type = sj.get("billing_type", "NON-GST")
-
-                s_items = get_job_items(jid) or []
-                s_total = sum(float(it.get("amount", 0) or 0) for it in s_items)
-                contact_label = f"{contact_p} ({contact_ph})" if contact_ph != "N/A" else contact_p
-                val_label = f"₹ {s_total:,.2f}"
-
-                r_chk, r_no, r_date, r_client, r_contact, r_type, r_val, r_act = st.columns(
-                    [0.4, 1.2, 1, 1.8, 1.6, 1.1, 1.2, 1.7],
-                    vertical_alignment="center",
+                csv_gst = pd.DataFrame(export_rows).to_csv(index=False).encode("utf-8")
+                st.download_button(
+                    "Export GST Bills for CA (CSV)",
+                    data=csv_gst,
+                    file_name=f"GST_CA_Report_{date.today()}.csv",
+                    mime="text/csv",
+                    use_container_width=True,
                 )
 
-                with r_chk:
-                    st.checkbox(
-                        " ",
-                        key=f"settled_chk_{jid}",
-                        label_visibility="collapsed",
-                        on_change=_clear_active_modals,
-                    )
+                for j in gst_bills:
+                    jid = j["job_id"]
+                    job_no = j.get("job_no", str(jid))
+                    cname = j.get("client_name") or "N/A"
+                    gstin = j.get("gstin") or "N/A"
+                    amt = sum(float(it.get("amount", 0) or 0) for it in (get_job_items(jid) or []))
+                    is_done = bool(j.get("is_billed"))
 
-                with r_no:
-                    st.button(f"JOB-{job_no}", key=f"settled_btn_{jid}", type="tertiary", help="Click to view archive details", on_click=_open_settled_modal, args=(jid,))
-                with r_date:
-                    st.button(created_date, key=f"settled_dt_{jid}", type="tertiary", on_click=_open_settled_modal, args=(jid,))
-                with r_client:
-                    st.button(client_name, key=f"settled_cl_{jid}", type="tertiary", help=client_name, on_click=_open_settled_modal, args=(jid,))
-                with r_contact:
-                    st.button(contact_label, key=f"settled_cp_{jid}", type="tertiary", help=contact_label, on_click=_open_settled_modal, args=(jid,))
-                with r_type:
-                    st.button(b_type, key=f"settled_tp_{jid}", type="tertiary", on_click=_open_settled_modal, args=(jid,))
-                with r_val:
-                    st.button(val_label, key=f"settled_val_{jid}", type="tertiary", on_click=_open_settled_modal, args=(jid,))
+                    with st.container(border=True):
+                        c1, c2, c3, c4, c5 = st.columns([1.4, 2.4, 1.8, 1.4, 1.6], vertical_alignment="center")
+                        with c1:
+                            if st.button(f"JOB-{job_no}", key=f"fb_ca_no_{jid}", type="tertiary"):
+                                st.session_state["fb_view_job_id"] = jid
+                                st.session_state["fb_view_modal_mode"] = "ca"
+                                st.rerun()
+                        with c2:
+                            st.markdown(cname)
+                        with c3:
+                            st.caption(f"GSTIN: `{gstin}`")
+                        with c4:
+                            st.markdown(f"**₹ {amt:,.2f}**")
+                        with c5:
+                            if is_done:
+                                st.caption("Audit Completed")
+                            else:
+                                if st.button("Mark Audit Done", key=f"fb_ca_done_{jid}", type="primary", use_container_width=True):
+                                    supabase.table("jobs").update({
+                                        "current_stage": "SETTLED",
+                                        "is_billed": True,
+                                    }).eq("job_id", int(jid)).execute()
+                                    log_audit(user["user_id"], "CA_AUDIT_COMPLETED", f"Completed CA audit for JOB-{job_no}")
+                                    st.session_state["fb_toast_msg"] = f"JOB-{job_no} marked as Audit Completed."
+                                    st.rerun()
 
-                with r_act:
-                    if sj.get("invoice_file_url"):
-                        st.link_button("View Invoice", sj["invoice_file_url"], use_container_width=True, key=f"link_inv_{jid}")
-                    else:
-                        st.button("View Archive", key=f"settled_act_{jid}", type="secondary", use_container_width=True, on_click=_open_settled_modal, args=(jid,))
-
-                st.markdown("<hr style='margin: 4px 0 8px 0; border: none; border-top: 1px solid #edf2f7;' />", unsafe_allow_html=True)
-
-        # Modal trigger for Settled tab
-        view_settled_jid = st.session_state.get("view_settled_job_id")
-        if view_settled_jid:
-            sj_match = next((sj for sj in settled_jobs if sj["job_id"] == view_settled_jid), None)
-            if sj_match:
-                sj_match_items = get_job_items(view_settled_jid) or []
-                show_settled_details_modal(sj_match, sj_match_items)
-
-        # Pagination controls for Settled Archive
-        if total_pag_s > 1:
-            st.markdown("<br>", unsafe_allow_html=True)
-            sc1, sc2, sc3, sc4, sc5 = st.columns([2, 1, 2, 1, 2])
-            with sc2:
-                if st.button("◀ Previous", disabled=(curr_page_s <= 1), use_container_width=True, key="settled_p_prev"):
-                    _clear_active_modals()
-                    st.session_state.bill_page_s = max(1, curr_page_s - 1)
-                    st.rerun()
-            with sc3:
-                st.markdown(f"<div style='text-align: center; padding-top: 6px; font-size: 14px; font-weight: 600; color: #475569;'>Page {curr_page_s} of {total_pag_s}</div>", unsafe_allow_html=True)
-            with sc4:
-                if st.button("Next ▶", disabled=(curr_page_s >= total_pag_s), use_container_width=True, key="settled_p_next"):
-                    _clear_active_modals()
-                    st.session_state.bill_page_s = min(total_pag_s, curr_page_s + 1)
-                    st.rerun()
+    # --- SHARED MODAL ---
+    view_jid = st.session_state.get("fb_view_job_id")
+    if view_jid:
+        target_job = next((x for x in all_jobs if x["job_id"] == view_jid), None)
+        if target_job:
+            target_items = get_job_items(view_jid) or []
+            if st.session_state.get("fb_view_modal_mode") == "ca":
+                _show_ca_gst_modal(target_job, target_items)
+            else:
+                _show_billing_modal(target_job, target_items, user)

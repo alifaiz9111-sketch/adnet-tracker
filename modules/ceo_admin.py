@@ -530,7 +530,9 @@ def render_user_management(user):
             with r2:
                 mod_e = st.checkbox("🔍 Quality Check - QC (Module 5)")
                 mod_f = st.checkbox("🚚 Dispatch & Field Delivery (Module 6)")
-                mod_g = st.checkbox("🧾 Billing & Settlement (Module 7)")
+                mod_g = st.checkbox("🧾 Final Billing (Module 7)")
+                bill_nongst_tab = st.checkbox("Final Billing — Tab 2: Finalized NON-GST Bills", value=True)
+                bill_gst_ca_tab = st.checkbox("Final Billing — Tab 3: GST Bills (CA)")
 
             st.markdown("---")
             is_manager_role = st.checkbox("👔 Floor Manager Role (Full floor tracking visibility)")
@@ -551,6 +553,8 @@ def render_user_management(user):
                     if mod_e: permissions.append("MOD_E")
                     if mod_f: permissions.append("MOD_F")
                     if mod_g: permissions.append("MOD_G")
+                    if bill_nongst_tab: permissions.append("BILL_NONGST_TAB")
+                    if bill_gst_ca_tab: permissions.append("BILL_GST_CA_TAB")
 
                     if is_management:
                         account_type = "SUPER_ADMIN" if user.get("account_type") == "SUPER_ADMIN" else "CEO"

@@ -18,7 +18,6 @@ from modules import (
     mod_e_qc,
     mod_f_dispatch,
     mod_g_billing,
-    mod_ca_audit,
     manager_view,
     customer_dashboard,
     ceo_admin
@@ -295,9 +294,7 @@ def main():
             c_g = p_counts.get("BILLING", 0)
             menu_config.append(("MOD_G", make_station_label("Final Billing", c_g), mod_g_billing.render))
 
-        # --- MODULE 8: CA & GST AUDIT DESK ---
-        if "MOD_CA" in user_perms or account_type in ["SUPER_ADMIN", "CEO", "MANAGER", "STAFF"]:
-            menu_config.append(("CA_AUDIT", "Tax & Compliance", mod_ca_audit.render))
+         
 
         
         if not menu_config:
