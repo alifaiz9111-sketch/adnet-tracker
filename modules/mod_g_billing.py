@@ -579,7 +579,6 @@ def render(user):
                     st.markdown('<div class="tbl-cell-header" style="text-align: right;">Total Value</div>', unsafe_allow_html=True)
                 with sh_act:
                     st.markdown('<div class="tbl-cell-header" style="text-align: center;">Action</div>', unsafe_allow_html=True)
-```[cite: 12]
 
             def _open_settled_modal(target_jid):
                 st.session_state["view_settled_job_id"] = target_jid
