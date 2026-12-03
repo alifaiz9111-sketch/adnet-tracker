@@ -668,15 +668,20 @@ def render(user):
                 with r3_c3:
                     contact_phone = st.text_input("Mobile / Contact Number", placeholder="e.g. 9830112233", key="s_phone").strip()
 
-                if routed_desk == "DESIGN":
+                returnif routed_desk == "DESIGN":
                     with r3_c4:
                         target_designer = "OPEN_POOL"
                         designers_list = get_all_designers()
-                        des_options = ["Broadcast to All Designers (Open Claim)"] + [
+                        des_options = [
+                            "Broadcast to All Designers (Open Claim)",
+                            "Client-Provided Design (Self-Made)",
+                        ] + [
                             f"{d['full_name']} (@{d['username']})" for d in designers_list
                         ]
                         chosen = st.selectbox("Assign Designer *", options=des_options, key="s_des_choice")
-                        if "Broadcast" not in chosen:
+                        if chosen == "Client-Provided Design (Self-Made)":
+                            target_designer = "CLIENT_DESIGN"
+                        elif "Broadcast" not in chosen:
                             target_designer = chosen.split(" (@")[0].strip()
 
                 gstin = ""
