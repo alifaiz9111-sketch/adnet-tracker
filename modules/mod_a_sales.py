@@ -555,6 +555,40 @@ def _show_sales_edit_modal(j, user):
                 else:
                     st.error(f"Failed to update jobsheet: {msg}")
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _get_previous_clients():
+    """Returns unique past client profiles ordered from newest to oldest."""
+    try:
+        from database import supabase
+        res = (
+            supabase.table("jobs")
+            .select("client_name, contact_person, contact_phone, billing_type, gstin, billing_address, place_of_supply, job_id")
+            .order("job_id", desc=True)
+            .limit(500)
+            .execute()
+        )
+        seen = set()
+        clients = []
+        for row in (res.data or []):
+            cname = (row.get("client_name") or "").strip()
+            if not cname:
+                continue
+            key = cname.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            clients.append({
+                "client_name": cname,
+                "contact_person": (row.get("contact_person") or "").strip(),
+                "contact_phone": (row.get("contact_phone") or "").strip(),
+                "billing_type": row.get("billing_type") or "NON_GST",
+                "gstin": (row.get("gstin") or "").strip(),
+                "billing_address": (row.get("billing_address") or "").strip(),
+                "place_of_supply": row.get("place_of_supply") or "19 - West Bengal",
+            })
+        return clients
+    except Exception:
+        return []
 
 def render(user):
     st.markdown(_UNIFORM_MODULE_CSS, unsafe_allow_html=True)
@@ -656,13 +690,55 @@ def render(user):
                     )
 
                 target_designer = None
+                is_client_design = False
                 if routed_desk == "DESIGN":
                     r3_c1, r3_c2, r3_c3, r3_c4 = st.columns([2.5, 2.5, 2.5, 2.5])
                 else:
                     r3_c1, r3_c2, r3_c3 = st.columns([3.3, 3.3, 3.4])
 
+                past_clients = _get_previous_clients()
+                client_lookup = {c["client_name"]: c for c in past_clients}
+
+                def _apply_selected_client():
+                    picked = st.session_state.get("s_client_suggest", "")
+                    if picked and picked != "-- Select matching client --" and picked in client_lookup:
+                        prof = client_lookup[picked]
+                        st.session_state["s_client"] = prof["client_name"]
+                        if prof["contact_person"]:
+                            st.session_state["s_contact"] = prof["contact_person"]
+                        if prof["contact_phone"] and prof["contact_phone"] != "N/A":
+                            st.session_state["s_phone"] = prof["contact_phone"]
+                        if prof["billing_address"]:
+                            st.session_state["s_baddr"] = prof["billing_address"]
+                        if prof["billing_type"] == "GST":
+                            st.session_state["s_billing_mode"] = "GST Invoice (B2B Tax Invoice)"
+                            if prof["gstin"]:
+                                st.session_state["s_gstin"] = prof["gstin"]
+                            if prof["place_of_supply"]:
+                                st.session_state["s_pos"] = prof["place_of_supply"]
+                        st.session_state["s_client_suggest"] = "-- Select matching client --"
+
                 with r3_c1:
-                    client_name = st.text_input("Client / Corporate Entity *", placeholder="e.g. Apollo Hospitals", key="s_client").strip()
+                    client_name = st.text_input(
+                        "Client / Corporate Entity *",
+                        placeholder="Type 2-3 letters or enter new client...",
+                        key="s_client",
+                    ).strip()
+                    if len(client_name) >= 2:
+                        matches = [
+                            c["client_name"]
+                            for c in past_clients
+                            if client_name.lower() in c["client_name"].lower()
+                            and c["client_name"].lower() != client_name.lower()
+                        ]
+                        if matches:
+                            st.selectbox(
+                                "Matching Past Clients",
+                                options=["-- Select matching client --"] + matches[:15],
+                                key="s_client_suggest",
+                                label_visibility="collapsed",
+                                on_change=_apply_selected_client,
+                            )
                 with r3_c2:
                     contact_person = st.text_input("Contact Person", placeholder="e.g. Amitava Ghosh", key="s_contact").strip()
                 with r3_c3:
