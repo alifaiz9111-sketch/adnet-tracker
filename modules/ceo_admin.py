@@ -441,8 +441,18 @@ def render_user_management(user):
                                 e_mod_c = st.checkbox("💳 Accounts & Advance (Module 3)", value=("MOD_C" in cur_perms), key=f"e_mc_{u['user_id']}")
                                 e_mod_d = st.checkbox("⚙️ Production Floor (Module 4)", value=("MOD_D" in cur_perms), key=f"e_md_{u['user_id']}")
                                 e_mod_e = st.checkbox("🔍 Quality Check - QC (Module 5)", value=("MOD_E" in cur_perms), key=f"e_me_{u['user_id']}")
-                                e_mod_f = st.checkbox("🚚 Dispatch & Delivery (Module 6)", value=("MOD_F" in cur_perms), key=f"e_mf_{u['user_id']}")
-                                e_mod_g = st.checkbox("🧾 Billing & Settlement (Module 7)", value=("MOD_G" in cur_perms), key=f"e_mg_{u['user_id']}")
+                                e_mod_f = st.checkbox("🚚 Dispatch & Field Delivery (Module 6)", value=("MOD_F" in cur_perms), key=f"e_mf_{u['user_id']}")
+                                e_mod_g = st.checkbox("🧾 Final Billing (Module 7)", value=("MOD_G" in cur_perms), key=f"e_mg_{u['user_id']}")
+                                e_bill_nongst = st.checkbox(
+                                    "Final Billing — Tab 2: Finalized NON-GST Bills",
+                                    value=("BILL_NONGST_TAB" in cur_perms),
+                                    key=f"e_bng_{u['user_id']}",
+                                )
+                                e_bill_gst_ca = st.checkbox(
+                                    "Final Billing — Tab 3: GST Bills (CA)",
+                                    value=("BILL_GST_CA_TAB" in cur_perms),
+                                    key=f"e_bgca_{u['user_id']}",
+                                )
 
                                 st.markdown("##### Role Elevation")
                                 e_is_manager = st.checkbox("👔 Floor Manager Role", value=(cur_role == "MANAGER"), key=f"e_mgr_{u['user_id']}")
@@ -458,6 +468,8 @@ def render_user_management(user):
                                     if e_mod_e: new_perms.append("MOD_E")
                                     if e_mod_f: new_perms.append("MOD_F")
                                     if e_mod_g: new_perms.append("MOD_G")
+                                    if e_bill_nongst: new_perms.append("BILL_NONGST_TAB")
+                                    if e_bill_gst_ca: new_perms.append("BILL_GST_CA_TAB")
 
                                     if e_is_admin:
                                         target_role = "SUPER_ADMIN" if user.get("account_type") == "SUPER_ADMIN" else "CEO"
