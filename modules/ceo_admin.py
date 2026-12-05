@@ -1,3 +1,4 @@
+from datetime import date
 import streamlit as st
 from database import (
     supabase,
@@ -200,6 +201,39 @@ def _show_ceo_job_details_modal(job):
         st.session_state["ceo_view_jid"] = None
         st.rerun()
 
+@st.cache_data(ttl=15, show_spinner=False)
+def _fetch_overview_kpi_data():
+    jobs_res = (
+        supabase.table("jobs")
+        .select("job_id, current_stage, is_billed, due_date, created_at")
+        .execute()
+    )
+    jobs = jobs_res.data or []
+    job_ids = [j["job_id"] for j in jobs if j.get("job_id") is not None]
+
+    totals_map = {}
+    if job_ids:
+        items_res = (
+            supabase.table("job_items")
+            .select("job_id, amount")
+            .in_("job_id", job_ids)
+            .execute()
+        )
+        for row in (items_res.data or []):
+            jid = row["job_id"]
+            totals_map[jid] = totals_map.get(jid, 0.0) + float(row.get("amount", 0) or 0)
+
+    advance_total = 0.0
+    for tbl, col in [("payments", "amount"), ("job_payments", "amount"), ("advances", "amount")]:
+        try:
+            p_res = supabase.table(tbl).select(col).execute()
+            if p_res.data is not None:
+                advance_total = sum(float(r.get(col, 0) or 0) for r in p_res.data)
+                break
+        except Exception:
+            continue
+
+    return jobs, totals_map, advance_total
 
 def render_overview(user):
     st.subheader("👑 Executive Overview & Floor KPI Monitor")
@@ -211,6 +245,42 @@ def render_overview(user):
     stage_counts = get_jobs_by_stage()
     employee_counts = get_jobs_by_employee()
 
+    try:
+        kpi_jobs, totals_map, advance_received = _fetch_overview_kpi_data()
+    except Exception:
+        kpi_jobs, totals_map, advance_received = [], {}, 0.0
+
+    final_billing_stages = {"BILLING_REVIEW", "CA_AUDIT", "SETTLED"}
+    today_str = str(date.today())
+
+    open_value = 0.0
+    open_orders_count = 0
+    overdue_count = 0
+    todays_value = 0.0
+    todays_orders_count = 0
+
+    for j in kpi_jobs:
+        jid = j.get("job_id")
+        amt = totals_map.get(jid, 0.0)
+        stage = (j.get("current_stage") or "").upper()
+        is_billed = bool(j.get("is_billed"))
+        is_open = (stage not in final_billing_stages) and not is_billed
+
+        if is_open:
+            open_orders_count += 1
+            open_value += amt
+
+            due_str = str(j.get("due_date") or "")[:10]
+            if due_str and due_str < today_str:
+                overdue_count += 1
+
+        created_str = str(j.get("created_at") or "")[:10]
+        if created_str == today_str:
+            todays_orders_count += 1
+            todays_value += amt
+
+    balance_amount = open_value - advance_received
+
     # --- TOP KPI METRICS ---
     k1, k2, k3, k4 = st.columns(4)
     with k1:
@@ -221,6 +291,23 @@ def render_overview(user):
         st.metric("At-Risk / Overdue", len(at_risk_list), delta="Urgent" if len(at_risk_list) > 0 else "Normal", delta_color="inverse" if len(at_risk_list) > 0 else "normal")
     with k4:
         st.metric("Active Modules", len(stage_counts))
+
+    # --- PIPELINE & DAILY KPI METRICS ---
+    p1, p2, p3 = st.columns(3)
+    with p1:
+        st.metric("Open Value", f"₹ {open_value:,.2f}")
+    with p2:
+        st.metric("Open Orders", open_orders_count)
+    with p3:
+        st.metric("Over Due", overdue_count, delta="Action Needed" if overdue_count > 0 else "On Track", delta_color="inverse" if overdue_count > 0 else "normal")
+
+    d1, d2, d3 = st.columns(3)
+    with d1:
+        st.metric("Today`s Value", f"₹ {todays_value:,.2f}")
+    with d2:
+        st.metric("Open Orders", todays_orders_count, help="Job intakes created today")
+    with d3:
+        st.metric("Balance", f"₹ {balance_amount:,.2f}", help="Open Value minus Advance Payment received")
 
     st.markdown("---")
 
@@ -311,7 +398,6 @@ def render_overview(user):
             due_date_str = str(j.get("due_date") or "N/A")
             contact_label = f"{contact_p} ({contact_ph})" if contact_ph != "N/A" else contact_p
             designer = j.get("assigned_designer") or "Unassigned"
-            taker = j.get("order_taken_by") or "N/A"
 
             r_chk, r_no, r_date, r_client, r_contact, r_due, r_designer = st.columns(
                 [0.3, 1, 1, 2, 1.8, 1.1, 1.3],
@@ -375,11 +461,13 @@ def render_overview(user):
                     with btn_a:
                         if st.button("🗑️ Approve & Delete", key=f"appr_del_{dj['job_id']}", type="primary", use_container_width=True):
                             delete_job_sheet(dj["job_id"])
+                            _fetch_overview_kpi_data.clear()
                             st.success(f"Job #{dj.get('job_no')} deleted permanently.")
                             st.rerun()
                     with btn_r:
                         if st.button("❌ Reject", key=f"rej_del_{dj['job_id']}", use_container_width=True):
                             reject_job_deletion_request(dj["job_id"])
+                            _fetch_overview_kpi_data.clear()
                             st.info(f"Deletion request rejected for Job #{dj.get('job_no')}.")
                             st.rerun()
 
