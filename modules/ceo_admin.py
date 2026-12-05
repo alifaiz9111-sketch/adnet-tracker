@@ -272,28 +272,76 @@ def render_overview(user):
         st.error(f"Error loading dashboard data: {e}")
         return
 
-    # --- UPDATE 02: TOP DATE RANGE CALENDAR (CONTROLS ENTIRE DASHBOARD) ---
     st.session_state.setdefault("ceo_date_filter_active", False)
     st.session_state.setdefault("ceo_start_date", date.today().replace(day=1))
     st.session_state.setdefault("ceo_end_date", date.today())
     st.session_state.setdefault("ceo_kpi_filter", None)
 
-    with st.container(border=True):
-        d_c1, d_c2, d_c3, d_c4 = st.columns([2.2, 2.2, 1.5, 1.5], vertical_alignment="bottom")
-        with d_c1:
-            start_dt = st.date_input("Start Date", key="ceo_start_date")
-        with d_c2:
-            end_dt = st.date_input("End Date", key="ceo_end_date")
-        with d_c3:
-            if st.button("Apply Range", type="primary", use_container_width=True, key="btn_apply_date_range"):
-                _clear_active_modals()
-                st.session_state["ceo_date_filter_active"] = True
-                st.rerun()
-        with d_c4:
-            if st.button("All Dates", type="secondary", use_container_width=True, key="btn_reset_date_range"):
-                _clear_active_modals()
-                st.session_state["ceo_date_filter_active"] = False
-                st.rerun()
+    def _toggle_kpi_filter(filter_key):
+        _clear_active_modals()
+        if st.session_state.get("ceo_kpi_filter") == filter_key:
+            st.session_state["ceo_kpi_filter"] = None
+        else:
+            st.session_state["ceo_kpi_filter"] = filter_key
+
+    # --- MONTH-WISE REVENUE DATA (IGNORES TOP DATE RANGE FILTER) ---
+    month_totals_map = {}
+    month_job_ids_map = {}
+    for j in all_raw_jobs:
+        jid = j.get("job_id")
+        if jid is None:
+            continue
+        m_key = str(j.get("created_at") or "")[:7]
+        if len(m_key) == 7 and m_key[4] == "-":
+            month_totals_map[m_key] = month_totals_map.get(m_key, 0.0) + totals_map.get(jid, 0.0)
+            month_job_ids_map.setdefault(m_key, set()).add(jid)
+
+    available_months = sorted(month_totals_map.keys(), reverse=True)
+    if not available_months:
+        available_months = [str(date.today())[:7]]
+
+    # --- TOP ROW: 3/4 DATE RANGE CALENDAR + 1/4 MONTH-WISE REVENUE KPI ---
+    top_cal_col, top_rev_col = st.columns([3, 1], vertical_alignment="center")
+
+    with top_cal_col:
+        with st.container(border=True):
+            d_c1, d_c2, d_c3, d_c4 = st.columns([2.2, 2.2, 1.5, 1.5], vertical_alignment="bottom")
+            with d_c1:
+                start_dt = st.date_input("Start Date", key="ceo_start_date")
+            with d_c2:
+                end_dt = st.date_input("End Date", key="ceo_end_date")
+            with d_c3:
+                if st.button("Apply Range", type="primary", use_container_width=True, key="btn_apply_date_range"):
+                    _clear_active_modals()
+                    st.session_state["ceo_date_filter_active"] = True
+                    st.rerun()
+            with d_c4:
+                if st.button("All Dates", type="secondary", use_container_width=True, key="btn_reset_date_range"):
+                    _clear_active_modals()
+                    st.session_state["ceo_date_filter_active"] = False
+                    st.rerun()
+
+    with top_rev_col:
+        with st.container(border=True):
+            sel_rev_month = st.selectbox(
+                "Select Month",
+                options=available_months,
+                key="ceo_kpi_rev_month",
+                label_visibility="collapsed",
+            )
+            month_wise_rev = month_totals_map.get(sel_rev_month, 0.0)
+            st.metric(
+                f"Monthly Revenue ({sel_rev_month})",
+                f"₹ {month_wise_rev:,.2f}",
+                help="Total job value for the selected month across all dates (ignores top date range filter)",
+            )
+            st.button(
+                "View Jobs",
+                key="kpi_btn_month_wise_rev",
+                use_container_width=True,
+                on_click=_toggle_kpi_filter,
+                args=("MONTH_WISE_REV",),
+            )
 
     if start_dt > end_dt:
         st.warning("Start Date is after End Date; swapping range for display.")
@@ -312,6 +360,7 @@ def render_overview(user):
         dashboard_jobs = list(all_raw_jobs)
         st.caption(f"Showing **All Dates** (**{len(dashboard_jobs)}** job(s)) — select Start & End Date and click **Apply Range** to filter the entire dashboard.")
 
+    # Includes BILLING_REVIEW (Unsettled Bills) in Open Value; excludes only CA_AUDIT and SETTLED
     closed_billing_stages = {"CA_AUDIT", "SETTLED"}
     today_str = str(date.today())
     active_month_prefix = end_str[:7] if st.session_state["ceo_date_filter_active"] else today_str[:7]
@@ -320,6 +369,7 @@ def render_overview(user):
         if st.session_state["ceo_date_filter_active"]
         else "Revenue This Month"
     )
+
     at_risk_list = get_at_risk_jobs() or []
     at_risk_ids = {j["job_id"] for j in at_risk_list if j.get("job_id") is not None}
 
@@ -384,10 +434,11 @@ def render_overview(user):
         "TODAY_VALUE": set(today_ids),
         "TODAY_INTAKE": set(today_ids),
         "BALANCE_OPEN": set(open_ids),
+        "MONTH_WISE_REV": month_job_ids_map.get(sel_rev_month, set()),
     }
 
     kpi_labels = {
-        "MONTHLY_REV": "Revenue This Month",
+        "MONTHLY_REV": active_month_label,
         "REMAINING_JOBS": "Total Jobs Remaining",
         "AT_RISK": "At-Risk / Overdue",
         "ACTIVE_MODULES": "Active Modules",
@@ -397,14 +448,8 @@ def render_overview(user):
         "TODAY_VALUE": "Today`s Value",
         "TODAY_INTAKE": "Open Orders (Today)",
         "BALANCE_OPEN": "Balance",
+        "MONTH_WISE_REV": f"Monthly Revenue ({sel_rev_month})",
     }
-
-    def _toggle_kpi_filter(filter_key):
-        _clear_active_modals()
-        if st.session_state.get("ceo_kpi_filter") == filter_key:
-            st.session_state["ceo_kpi_filter"] = None
-        else:
-            st.session_state["ceo_kpi_filter"] = filter_key
 
     # --- UPDATE 01: CLICKABLE KPIs WITH ? TOOLTIPS ---
     k1, k2, k3, k4 = st.columns(4)
@@ -414,7 +459,7 @@ def render_overview(user):
             st.button("View Jobs", key="kpi_btn_mrev", use_container_width=True, on_click=_toggle_kpi_filter, args=("MONTHLY_REV",))
     with k2:
         with st.container(border=True):
-            st.metric("Total Jobs Remaining", len(remaining_ids), help="Total open jobs currently active across the floor")
+            st.metric("Total Jobs Remaining", len(remaining_ids), help="Total open jobs including Unsettled Bills (excluding CA Audit & Settled)")
             st.button("View Jobs", key="kpi_btn_rem", use_container_width=True, on_click=_toggle_kpi_filter, args=("REMAINING_JOBS",))
     with k3:
         with st.container(border=True):
@@ -429,11 +474,11 @@ def render_overview(user):
     p1, p2, p3 = st.columns(3)
     with p1:
         with st.container(border=True):
-            st.metric("Open Value", f"₹ {open_value:,.2f}", help="Total amount of jobs not yet in Final Billing")
+            st.metric("Open Value", f"₹ {open_value:,.2f}", help="Total amount of open jobs including Final Billing -> Unsettled Bills (excluding CA Audit & Settled)")
             st.button("View Jobs", key="kpi_btn_oval", use_container_width=True, on_click=_toggle_kpi_filter, args=("OPEN_VALUE",))
     with p2:
         with st.container(border=True):
-            st.metric("Open Orders", len(open_ids), help="Total number of jobs not yet in Final Billing")
+            st.metric("Open Orders", len(open_ids), help="Total number of open jobs including Final Billing -> Unsettled Bills (excluding CA Audit & Settled)")
             st.button("View Jobs", key="kpi_btn_oord", use_container_width=True, on_click=_toggle_kpi_filter, args=("OPEN_ORDERS",))
     with p3:
         with st.container(border=True):
@@ -480,9 +525,12 @@ def render_overview(user):
     # --- UPDATE 02: ALL-COLUMN FILTERABLE JOB LIST & EXPORTS ---
     st.markdown("#### 🔍 Filterable Job List & Exports")
 
-    all_stages_avail = sorted({(j.get("current_stage") or "DESIGN") for j in dashboard_jobs})
-    all_emps_avail = sorted({(j.get("assigned_designer") or "Unassigned") for j in dashboard_jobs})
-    all_designers_avail = sorted({(j.get("assigned_designer") or "Unassigned") for j in dashboard_jobs})
+    active_kpi = st.session_state.get("ceo_kpi_filter")
+    source_jobs = all_raw_jobs if active_kpi == "MONTH_WISE_REV" else dashboard_jobs
+
+    all_stages_avail = sorted({(j.get("current_stage") or "DESIGN") for j in source_jobs})
+    all_emps_avail = sorted({(j.get("assigned_designer") or "Unassigned") for j in source_jobs})
+    all_designers_avail = sorted({(j.get("assigned_designer") or "Unassigned") for j in source_jobs})
 
     f_col1, f_col2, f_col3 = st.columns([2, 2, 2])
     with f_col1:
@@ -512,11 +560,10 @@ def render_overview(user):
     with d_col4:
         f_min_due_amt = st.number_input("Min Total Due Amount (₹)", min_value=0.0, value=0.0, step=500.0, key="ceo_col_min_due")
 
-    active_kpi = st.session_state.get("ceo_kpi_filter")
     allowed_kpi_ids = kpi_job_id_sets.get(active_kpi) if active_kpi else None
 
     filtered_jobs = []
-    for j in dashboard_jobs:
+    for j in source_jobs:
         jid = j.get("job_id")
         if allowed_kpi_ids is not None and jid not in allowed_kpi_ids:
             continue
