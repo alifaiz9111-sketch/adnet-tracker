@@ -201,11 +201,13 @@ def _show_ceo_job_details_modal(job):
         st.session_state["ceo_view_jid"] = None
         st.rerun()
 
+
 @st.cache_data(ttl=15, show_spinner=False)
-def _fetch_overview_kpi_data():
+def _fetch_overview_dashboard_data():
     jobs_res = (
         supabase.table("jobs")
-        .select("job_id, current_stage, is_billed, due_date, created_at")
+        .select("*")
+        .order("job_id", desc=True)
         .execute()
     )
     jobs = jobs_res.data or []
@@ -223,135 +225,232 @@ def _fetch_overview_kpi_data():
             jid = row["job_id"]
             totals_map[jid] = totals_map.get(jid, 0.0) + float(row.get("amount", 0) or 0)
 
+    paid_by_job = {}
     advance_total = 0.0
-    for tbl, col in [("payments", "amount"), ("job_payments", "amount"), ("advances", "amount")]:
+    for tbl, job_col, amt_col in [
+        ("payments", "job_id", "amount"),
+        ("job_payments", "job_id", "amount"),
+        ("advances", "job_id", "amount"),
+    ]:
         try:
-            p_res = supabase.table(tbl).select(col).execute()
+            p_res = supabase.table(tbl).select(f"{job_col}, {amt_col}").execute()
             if p_res.data is not None:
-                advance_total = sum(float(r.get(col, 0) or 0) for r in p_res.data)
+                for r in p_res.data:
+                    amt_val = float(r.get(amt_col, 0) or 0)
+                    advance_total += amt_val
+                    r_jid = r.get(job_col)
+                    if r_jid is not None:
+                        paid_by_job[r_jid] = paid_by_job.get(r_jid, 0.0) + amt_val
                 break
         except Exception:
             continue
 
-    return jobs, totals_map, advance_total
+    if advance_total == 0.0 and not paid_by_job:
+        for j in jobs:
+            jid = j.get("job_id")
+            j_adv = 0.0
+            for col in ("advance_amount", "advance_paid", "paid_amount", "amount_paid"):
+                if j.get(col) is not None:
+                    try:
+                        j_adv += float(j.get(col) or 0)
+                    except Exception:
+                        pass
+            if j_adv > 0 and jid is not None:
+                paid_by_job[jid] = j_adv
+                advance_total += j_adv
+
+    return jobs, totals_map, paid_by_job, advance_total
+
 
 def render_overview(user):
     st.subheader("👑 Executive Overview & Floor KPI Monitor")
     st.caption("High-level floor throughput, revenue analytics, and active job controls.")
 
-    monthly_rev = get_monthly_revenue()
-    remaining_jobs = get_job_count()
-    at_risk_list = get_at_risk_jobs()
-    stage_counts = get_jobs_by_stage()
-    employee_counts = get_jobs_by_employee()
-
     try:
-        kpi_jobs, totals_map, advance_received = _fetch_overview_kpi_data()
-    except Exception:
-        kpi_jobs, totals_map, advance_received = [], {}, 0.0
+        all_raw_jobs, totals_map, paid_by_job, _ = _fetch_overview_dashboard_data()
+    except Exception as e:
+        st.error(f"Error loading dashboard data: {e}")
+        return
+
+    # --- UPDATE 02: TOP DATE RANGE CALENDAR (CONTROLS ENTIRE DASHBOARD) ---
+    st.session_state.setdefault("ceo_date_filter_active", False)
+    st.session_state.setdefault("ceo_start_date", date.today().replace(day=1))
+    st.session_state.setdefault("ceo_end_date", date.today())
+    st.session_state.setdefault("ceo_kpi_filter", None)
+
+    with st.container(border=True):
+        d_c1, d_c2, d_c3, d_c4 = st.columns([2.2, 2.2, 1.5, 1.5], vertical_alignment="bottom")
+        with d_c1:
+            start_dt = st.date_input("Start Date", key="ceo_start_date")
+        with d_c2:
+            end_dt = st.date_input("End Date", key="ceo_end_date")
+        with d_c3:
+            if st.button("Apply Range", type="primary", use_container_width=True, key="btn_apply_date_range"):
+                _clear_active_modals()
+                st.session_state["ceo_date_filter_active"] = True
+                st.rerun()
+        with d_c4:
+            if st.button("All Dates", type="secondary", use_container_width=True, key="btn_reset_date_range"):
+                _clear_active_modals()
+                st.session_state["ceo_date_filter_active"] = False
+                st.rerun()
+
+    if start_dt > end_dt:
+        st.warning("Start Date is after End Date; swapping range for display.")
+        start_dt, end_dt = end_dt, start_dt
+
+    start_str = str(start_dt)
+    end_str = str(end_dt)
+
+    if st.session_state["ceo_date_filter_active"]:
+        dashboard_jobs = [
+            j for j in all_raw_jobs
+            if start_str <= (str(j.get("created_at") or "")[:10] or str(j.get("due_date") or "")[:10]) <= end_str
+        ]
+        st.caption(f"Date Range Active: **`{start_str}`** to **`{end_str}`** (**{len(dashboard_jobs)}** job(s))")
+    else:
+        dashboard_jobs = list(all_raw_jobs)
+        st.caption(f"Showing **All Dates** (**{len(dashboard_jobs)}** job(s)) — select Start & End Date and click **Apply Range** to filter the entire dashboard.")
 
     final_billing_stages = {"BILLING_REVIEW", "CA_AUDIT", "SETTLED"}
     today_str = str(date.today())
+    month_prefix = today_str[:7]
 
+    at_risk_list = get_at_risk_jobs() or []
+    at_risk_ids = {j["job_id"] for j in at_risk_list if j.get("job_id") is not None}
+
+    stage_counts = {}
+    employee_counts = {}
+    monthly_rev = 0.0
     open_value = 0.0
-    open_orders_count = 0
-    overdue_count = 0
     todays_value = 0.0
-    todays_orders_count = 0
+    total_advance_in_scope = 0.0
 
-    for j in kpi_jobs:
+    open_ids = []
+    overdue_ids = []
+    today_ids = []
+    month_ids = []
+    remaining_ids = []
+    active_module_ids = []
+
+    for j in dashboard_jobs:
         jid = j.get("job_id")
+        if jid is None:
+            continue
         amt = totals_map.get(jid, 0.0)
-        stage = (j.get("current_stage") or "").upper()
+        paid_amt = paid_by_job.get(jid, 0.0)
+        stage = (j.get("current_stage") or "DESIGN").upper()
         is_billed = bool(j.get("is_billed"))
         is_open = (stage not in final_billing_stages) and not is_billed
 
+        if stage != "SETTLED":
+            stage_counts[stage] = stage_counts.get(stage, 0) + 1
+            active_module_ids.append(jid)
+
+        emp_label = j.get("assigned_designer") or j.get("order_taken_by") or "Unassigned"
         if is_open:
-            open_orders_count += 1
+            employee_counts[emp_label] = employee_counts.get(emp_label, 0) + 1
+            remaining_ids.append(jid)
+            open_ids.append(jid)
             open_value += amt
+            total_advance_in_scope += paid_amt
 
             due_str = str(j.get("due_date") or "")[:10]
             if due_str and due_str < today_str:
-                overdue_count += 1
+                overdue_ids.append(jid)
 
         created_str = str(j.get("created_at") or "")[:10]
+        if created_str.startswith(month_prefix):
+            month_ids.append(jid)
+            monthly_rev += amt
         if created_str == today_str:
-            todays_orders_count += 1
+            today_ids.append(jid)
             todays_value += amt
 
-    balance_amount = open_value - advance_received
+    balance_amount = open_value - total_advance_in_scope
 
-    # --- TOP KPI METRICS ---
+    kpi_job_id_sets = {
+        "MONTHLY_REV": set(month_ids),
+        "REMAINING_JOBS": set(remaining_ids),
+        "AT_RISK": at_risk_ids & {j.get("job_id") for j in dashboard_jobs},
+        "ACTIVE_MODULES": set(active_module_ids),
+        "OPEN_VALUE": set(open_ids),
+        "OPEN_ORDERS": set(open_ids),
+        "OVER_DUE": set(overdue_ids),
+        "TODAY_VALUE": set(today_ids),
+        "TODAY_INTAKE": set(today_ids),
+        "BALANCE_OPEN": set(open_ids),
+    }
+
+    kpi_labels = {
+        "MONTHLY_REV": "Revenue This Month",
+        "REMAINING_JOBS": "Total Jobs Remaining",
+        "AT_RISK": "At-Risk / Overdue",
+        "ACTIVE_MODULES": "Active Modules",
+        "OPEN_VALUE": "Open Value",
+        "OPEN_ORDERS": "Open Orders",
+        "OVER_DUE": "Over Due",
+        "TODAY_VALUE": "Today`s Value",
+        "TODAY_INTAKE": "Open Orders (Today)",
+        "BALANCE_OPEN": "Balance",
+    }
+
+    def _toggle_kpi_filter(filter_key):
+        _clear_active_modals()
+        if st.session_state.get("ceo_kpi_filter") == filter_key:
+            st.session_state["ceo_kpi_filter"] = None
+        else:
+            st.session_state["ceo_kpi_filter"] = filter_key
+
+    # --- UPDATE 01: CLICKABLE KPIs WITH ? TOOLTIPS ---
     k1, k2, k3, k4 = st.columns(4)
     with k1:
-        st.metric(
-            "Revenue This Month",
-            f"₹ {monthly_rev:,.2f}",
-            help="Total revenue recorded for the current month",
-        )
+        st.metric("Revenue This Month", f"₹ {monthly_rev:,.2f}", help="Total job value recorded in the current month within the active date range")
+        st.button("View Jobs", key="kpi_btn_mrev", use_container_width=True, on_click=_toggle_kpi_filter, args=("MONTHLY_REV",))
     with k2:
-        st.metric(
-            "Total Jobs Remaining",
-            remaining_jobs,
-            help="Total active jobs currently on the floor",
-        )
+        st.metric("Total Jobs Remaining", len(remaining_ids), help="Total open jobs currently active across the floor")
+        st.button("View Jobs", key="kpi_btn_rem", use_container_width=True, on_click=_toggle_kpi_filter, args=("REMAINING_JOBS",))
     with k3:
+        risk_in_scope = len(kpi_job_id_sets["AT_RISK"])
         st.metric(
             "At-Risk / Overdue",
-            len(at_risk_list),
-            delta="Urgent" if len(at_risk_list) > 0 else "Normal",
-            delta_color="inverse" if len(at_risk_list) > 0 else "normal",
-            help="Jobs flagged as at-risk or approaching deadline",
+            risk_in_scope,
+            delta="Urgent" if risk_in_scope > 0 else "Normal",
+            delta_color="inverse" if risk_in_scope > 0 else "normal",
+            help="Jobs flagged as at-risk or approaching their deadline",
         )
+        st.button("View Jobs", key="kpi_btn_risk", use_container_width=True, on_click=_toggle_kpi_filter, args=("AT_RISK",))
     with k4:
-        st.metric(
-            "Active Modules",
-            len(stage_counts),
-            help="Number of workflow stages with active jobs",
-        )
+        st.metric("Active Modules", len(stage_counts), help="Number of active workflow stages with unsettled jobs")
+        st.button("View Jobs", key="kpi_btn_mods", use_container_width=True, on_click=_toggle_kpi_filter, args=("ACTIVE_MODULES",))
 
-    # --- PIPELINE & DAILY KPI METRICS ---
     p1, p2, p3 = st.columns(3)
     with p1:
-        st.metric(
-            "Open Value",
-            f"₹ {open_value:,.2f}",
-            help="Total amount of jobs not yet in Final Billing",
-        )
+        st.metric("Open Value", f"₹ {open_value:,.2f}", help="Total amount of jobs not yet in Final Billing")
+        st.button("View Jobs", key="kpi_btn_oval", use_container_width=True, on_click=_toggle_kpi_filter, args=("OPEN_VALUE",))
     with p2:
-        st.metric(
-            "Open Orders",
-            open_orders_count,
-            help="Total number of jobs not yet in Final Billing",
-        )
+        st.metric("Open Orders", len(open_ids), help="Total number of jobs not yet in Final Billing")
+        st.button("View Jobs", key="kpi_btn_oord", use_container_width=True, on_click=_toggle_kpi_filter, args=("OPEN_ORDERS",))
     with p3:
         st.metric(
             "Over Due",
-            overdue_count,
-            delta="Action Needed" if overdue_count > 0 else "On Track",
-            delta_color="inverse" if overdue_count > 0 else "normal",
+            len(overdue_ids),
+            delta="Action Needed" if len(overdue_ids) > 0 else "On Track",
+            delta_color="inverse" if len(overdue_ids) > 0 else "normal",
             help="Total number of jobs past their due date",
         )
+        st.button("View Jobs", key="kpi_btn_odue", use_container_width=True, on_click=_toggle_kpi_filter, args=("OVER_DUE",))
 
     d1, d2, d3 = st.columns(3)
     with d1:
-        st.metric(
-            "Today`s Value",
-            f"₹ {todays_value:,.2f}",
-            help="Total amount of jobs booked today",
-        )
+        st.metric("Today`s Value", f"₹ {todays_value:,.2f}", help="Total amount of jobs whose intake is today")
+        st.button("View Jobs", key="kpi_btn_tval", use_container_width=True, on_click=_toggle_kpi_filter, args=("TODAY_VALUE",))
     with d2:
-        st.metric(
-            "Open Orders",
-            todays_orders_count,
-            help="Job intakes created today",
-        )
+        st.metric("Open Orders", len(today_ids), help="Total number of job intakes created today")
+        st.button("View Jobs", key="kpi_btn_tint", use_container_width=True, on_click=_toggle_kpi_filter, args=("TODAY_INTAKE",))
     with d3:
-        st.metric(
-            "Balance",
-            f"₹ {balance_amount:,.2f}",
-            help="Open Value minus Advance Payment received",
-        )
+        st.metric("Balance", f"₹ {balance_amount:,.2f}", help="Open Value minus Advance Payment received")
+        st.button("View Jobs", key="kpi_btn_bal", use_container_width=True, on_click=_toggle_kpi_filter, args=("BALANCE_OPEN",))
 
     st.markdown("---")
 
@@ -376,26 +475,96 @@ def render_overview(user):
 
     st.markdown("---")
 
-    # --- FILTERABLE JOB LIST & DOWNLOAD EXPORTS ---
+    # --- UPDATE 02: ALL-COLUMN FILTERABLE JOB LIST & EXPORTS ---
     st.markdown("#### 🔍 Filterable Job List & Exports")
 
-    stage_options = ["All"] + list(stage_counts.keys())
-    employee_options = ["All"] + list(employee_counts.keys())
+    all_stages_avail = sorted({(j.get("current_stage") or "DESIGN") for j in dashboard_jobs})
+    all_emps_avail = sorted({(j.get("assigned_designer") or "Unassigned") for j in dashboard_jobs})
+    all_designers_avail = sorted({(j.get("assigned_designer") or "Unassigned") for j in dashboard_jobs})
 
     f_col1, f_col2, f_col3 = st.columns([2, 2, 2])
     with f_col1:
-        sel_stage = st.selectbox("Filter by Module / Stage", options=stage_options, key="ceo_filter_stage")
+        sel_stage = st.selectbox("Filter by Module / Stage", options=["All"] + all_stages_avail, key="ceo_filter_stage")
     with f_col2:
-        sel_emp = st.selectbox("Filter by Employee", options=employee_options, key="ceo_filter_emp")
+        sel_emp = st.selectbox("Filter by Employee", options=["All"] + all_emps_avail, key="ceo_filter_emp")
     with f_col3:
         export_fmt = st.selectbox("Export Format", options=["CSV", "Excel", "PDF"], key="ceo_export_fmt")
 
-    filtered_jobs = get_filtered_jobs(
-        filter_stage=sel_stage if sel_stage != "All" else None,
-        filter_employee=sel_emp if sel_emp != "All" else None
-    )
+    c_col1, c_col2, c_col3, c_col4 = st.columns(4)
+    with c_col1:
+        f_job_no = st.text_input("Filter Job No.", placeholder="e.g. 1140", key="ceo_col_job_no").strip().lower()
+    with c_col2:
+        f_date = st.text_input("Filter Date", placeholder="e.g. 2026-12-05", key="ceo_col_date").strip().lower()
+    with c_col3:
+        f_client = st.text_input("Filter Client", placeholder="Client name...", key="ceo_col_client").strip().lower()
+    with c_col4:
+        f_contact = st.text_input("Filter Contact", placeholder="Contact / phone...", key="ceo_col_contact").strip().lower()
 
-    st.caption(f"Showing **{len(filtered_jobs)}** matching job(s)")
+    d_col1, d_col2, d_col3, d_col4 = st.columns(4)
+    with d_col1:
+        f_due = st.text_input("Filter Delivery Date", placeholder="e.g. 2026-12-05", key="ceo_col_due").strip().lower()
+    with d_col2:
+        f_designer = st.selectbox("Filter Assigned Designer", options=["All"] + all_designers_avail, key="ceo_col_designer")
+    with d_col3:
+        f_min_bill = st.number_input("Min Total Bill Value (₹)", min_value=0.0, value=0.0, step=500.0, key="ceo_col_min_bill")
+    with d_col4:
+        f_min_due_amt = st.number_input("Min Total Due Amount (₹)", min_value=0.0, value=0.0, step=500.0, key="ceo_col_min_due")
+
+    active_kpi = st.session_state.get("ceo_kpi_filter")
+    allowed_kpi_ids = kpi_job_id_sets.get(active_kpi) if active_kpi else None
+
+    filtered_jobs = []
+    for j in dashboard_jobs:
+        jid = j.get("job_id")
+        if allowed_kpi_ids is not None and jid not in allowed_kpi_ids:
+            continue
+
+        stg_val = j.get("current_stage") or "DESIGN"
+        des_val = j.get("assigned_designer") or "Unassigned"
+        taker_val = j.get("order_taken_by") or "N/A"
+        job_no_str = str(j.get("job_no") or jid or "").lower()
+        date_str = str(j.get("created_at") or "")[:10].lower()
+        client_str = str(j.get("client_name") or "").lower()
+        contact_str = f"{j.get('contact_person') or ''} {j.get('contact_phone') or ''}".lower()
+        due_str = str(j.get("due_date") or "").lower()
+
+        bill_val = totals_map.get(jid, 0.0)
+        paid_val = paid_by_job.get(jid, 0.0)
+        due_amt = max(0.0, bill_val - paid_val)
+
+        if sel_stage != "All" and stg_val != sel_stage:
+            continue
+        if sel_emp != "All" and sel_emp not in {des_val, taker_val}:
+            continue
+        if f_job_no and f_job_no not in job_no_str:
+            continue
+        if f_date and f_date not in date_str:
+            continue
+        if f_client and f_client not in client_str:
+            continue
+        if f_contact and f_contact not in contact_str:
+            continue
+        if f_due and f_due not in due_str:
+            continue
+        if f_designer != "All" and des_val != f_designer:
+            continue
+        if f_min_bill > 0 and bill_val < f_min_bill:
+            continue
+        if f_min_due_amt > 0 and due_amt < f_min_due_amt:
+            continue
+
+        filtered_jobs.append(j)
+
+    if active_kpi and active_kpi in kpi_labels:
+        info_c1, info_c2 = st.columns([7, 3])
+        with info_c1:
+            st.info(f"KPI Filter Active: **{kpi_labels[active_kpi]}** — showing **{len(filtered_jobs)}** matching job(s)")
+        with info_c2:
+            if st.button("Clear KPI Filter", key="btn_clear_kpi_filter", use_container_width=True):
+                st.session_state["ceo_kpi_filter"] = None
+                st.rerun()
+    else:
+        st.caption(f"Showing **{len(filtered_jobs)}** matching job(s)")
 
     if export_fmt == "CSV":
         csv_data = export_jobs_csv(sel_stage if sel_stage != "All" else None, sel_emp if sel_emp != "All" else None)
@@ -410,10 +579,10 @@ def render_overview(user):
         if pdf_data:
             st.download_button("📥 Download Filtered Jobs (PDF)", data=pdf_data, file_name="adnet_jobs_report.pdf", mime="application/pdf", use_container_width=True)
 
-    # --- TABLE HEADER ---
+    # --- TABLE HEADER (INCLUDES TOTAL BILL VALUE & TOTAL DUE AMOUNT) ---
     st.markdown("""
     <div class="adnet-table-header" style="padding: 10px 14px;">
-        <div style="display: grid; grid-template-columns: 0.3fr 1fr 1fr 2fr 1.8fr 1.1fr 1.3fr; align-items: center; gap: 8px;">
+        <div style="display: grid; grid-template-columns: 0.3fr 1fr 1fr 1.8fr 1.5fr 1.1fr 1.2fr 1.2fr 1.2fr; align-items: center; gap: 8px;">
             <div class="tbl-cell-header">&nbsp;</div>
             <div class="tbl-cell-header">Job No.</div>
             <div class="tbl-cell-header">Date</div>
@@ -421,6 +590,8 @@ def render_overview(user):
             <div class="tbl-cell-header">Contact</div>
             <div class="tbl-cell-header">Delivery Date</div>
             <div class="tbl-cell-header">Assigned Designer</div>
+            <div class="tbl-cell-header" style="text-align: right;">Total Bill Value</div>
+            <div class="tbl-cell-header" style="text-align: right;">Total Due Amount</div>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -442,9 +613,11 @@ def render_overview(user):
             due_date_str = str(j.get("due_date") or "N/A")
             contact_label = f"{contact_p} ({contact_ph})" if contact_ph != "N/A" else contact_p
             designer = j.get("assigned_designer") or "Unassigned"
+            bill_val = totals_map.get(jid, 0.0)
+            due_amt = max(0.0, bill_val - paid_by_job.get(jid, 0.0))
 
-            r_chk, r_no, r_date, r_client, r_contact, r_due, r_designer = st.columns(
-                [0.3, 1, 1, 2, 1.8, 1.1, 1.3],
+            r_chk, r_no, r_date, r_client, r_contact, r_due, r_designer, r_bill, r_due_amt = st.columns(
+                [0.3, 1, 1, 1.8, 1.5, 1.1, 1.2, 1.2, 1.2],
                 vertical_alignment="center",
             )
 
@@ -469,6 +642,12 @@ def render_overview(user):
             with r_designer:
                 st.button(designer, key=f"ceo_des_{jid}", type="tertiary", help=designer, on_click=_open_view_modal, args=(jid,))
 
+            with r_bill:
+                st.button(f"₹ {bill_val:,.2f}", key=f"ceo_bill_{jid}", type="tertiary", on_click=_open_view_modal, args=(jid,))
+
+            with r_due_amt:
+                st.button(f"₹ {due_amt:,.2f}", key=f"ceo_dueamt_{jid}", type="tertiary", on_click=_open_view_modal, args=(jid,))
+
             st.markdown("<hr style='margin: 4px 0 8px 0; border: none; border-top: 1px solid #edf2f7;' />", unsafe_allow_html=True)
 
     # Open Details Modal
@@ -479,13 +658,7 @@ def render_overview(user):
             _show_ceo_job_details_modal(target_job)
 
     # --- PENDING DELETION REQUESTS ---
-    try:
-        jobs_res = supabase.table("jobs").select("*").execute()
-        all_jobs = jobs_res.data or []
-    except Exception:
-        all_jobs = []
-
-    del_requested_jobs = [j for j in all_jobs if (j.get("return_reason") or "").startswith("[DELETION_REQ]")]
+    del_requested_jobs = [j for j in all_raw_jobs if (j.get("return_reason") or "").startswith("[DELETION_REQ]")]
 
     if del_requested_jobs:
         st.markdown("---")
@@ -505,13 +678,13 @@ def render_overview(user):
                     with btn_a:
                         if st.button("🗑️ Approve & Delete", key=f"appr_del_{dj['job_id']}", type="primary", use_container_width=True):
                             delete_job_sheet(dj["job_id"])
-                            _fetch_overview_kpi_data.clear()
+                            _fetch_overview_dashboard_data.clear()
                             st.success(f"Job #{dj.get('job_no')} deleted permanently.")
                             st.rerun()
                     with btn_r:
                         if st.button("❌ Reject", key=f"rej_del_{dj['job_id']}", use_container_width=True):
                             reject_job_deletion_request(dj["job_id"])
-                            _fetch_overview_kpi_data.clear()
+                            _fetch_overview_dashboard_data.clear()
                             st.info(f"Deletion request rejected for Job #{dj.get('job_no')}.")
                             st.rerun()
 
