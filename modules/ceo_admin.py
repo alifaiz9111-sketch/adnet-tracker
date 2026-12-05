@@ -284,30 +284,74 @@ def render_overview(user):
     # --- TOP KPI METRICS ---
     k1, k2, k3, k4 = st.columns(4)
     with k1:
-        st.metric("Revenue This Month", f"₹ {monthly_rev:,.2f}")
+        st.metric(
+            "Revenue This Month",
+            f"₹ {monthly_rev:,.2f}",
+            help="Total revenue recorded for the current month",
+        )
     with k2:
-        st.metric("Total Jobs Remaining", remaining_jobs)
+        st.metric(
+            "Total Jobs Remaining",
+            remaining_jobs,
+            help="Total active jobs currently on the floor",
+        )
     with k3:
-        st.metric("At-Risk / Overdue", len(at_risk_list), delta="Urgent" if len(at_risk_list) > 0 else "Normal", delta_color="inverse" if len(at_risk_list) > 0 else "normal")
+        st.metric(
+            "At-Risk / Overdue",
+            len(at_risk_list),
+            delta="Urgent" if len(at_risk_list) > 0 else "Normal",
+            delta_color="inverse" if len(at_risk_list) > 0 else "normal",
+            help="Jobs flagged as at-risk or approaching deadline",
+        )
     with k4:
-        st.metric("Active Modules", len(stage_counts))
+        st.metric(
+            "Active Modules",
+            len(stage_counts),
+            help="Number of workflow stages with active jobs",
+        )
 
     # --- PIPELINE & DAILY KPI METRICS ---
     p1, p2, p3 = st.columns(3)
     with p1:
-        st.metric("Open Value", f"₹ {open_value:,.2f}")
+        st.metric(
+            "Open Value",
+            f"₹ {open_value:,.2f}",
+            help="Total amount of jobs not yet in Final Billing",
+        )
     with p2:
-        st.metric("Open Orders", open_orders_count)
+        st.metric(
+            "Open Orders",
+            open_orders_count,
+            help="Total number of jobs not yet in Final Billing",
+        )
     with p3:
-        st.metric("Over Due", overdue_count, delta="Action Needed" if overdue_count > 0 else "On Track", delta_color="inverse" if overdue_count > 0 else "normal")
+        st.metric(
+            "Over Due",
+            overdue_count,
+            delta="Action Needed" if overdue_count > 0 else "On Track",
+            delta_color="inverse" if overdue_count > 0 else "normal",
+            help="Total number of jobs past their due date",
+        )
 
     d1, d2, d3 = st.columns(3)
     with d1:
-        st.metric("Today`s Value", f"₹ {todays_value:,.2f}")
+        st.metric(
+            "Today`s Value",
+            f"₹ {todays_value:,.2f}",
+            help="Total amount of jobs booked today",
+        )
     with d2:
-        st.metric("Open Orders", todays_orders_count, help="Job intakes created today")
+        st.metric(
+            "Open Orders",
+            todays_orders_count,
+            help="Job intakes created today",
+        )
     with d3:
-        st.metric("Balance", f"₹ {balance_amount:,.2f}", help="Open Value minus Advance Payment received")
+        st.metric(
+            "Balance",
+            f"₹ {balance_amount:,.2f}",
+            help="Open Value minus Advance Payment received",
+        )
 
     st.markdown("---")
 
