@@ -312,9 +312,10 @@ def render_overview(user):
         dashboard_jobs = list(all_raw_jobs)
         st.caption(f"Showing **All Dates** (**{len(dashboard_jobs)}** job(s)) — select Start & End Date and click **Apply Range** to filter the entire dashboard.")
 
-    final_billing_stages = {"BILLING_REVIEW", "CA_AUDIT", "SETTLED"}
+final_billing_stages = {"BILLING_REVIEW", "CA_AUDIT", "SETTLED"}
     today_str = str(date.today())
-    month_prefix = today_str[:7]
+    active_month_prefix = end_str[:7] if st.session_state["ceo_date_filter_active"] else today_str[:7]
+    active_month_label = f"Revenue ({active_month_prefix})" if st.session_state["ceo_date_filter_active"] else "Revenue This Month"
 
     at_risk_list = get_at_risk_jobs() or []
     at_risk_ids = {j["job_id"] for j in at_risk_list if j.get("job_id") is not None}
@@ -360,7 +361,7 @@ def render_overview(user):
                 overdue_ids.append(jid)
 
         created_str = str(j.get("created_at") or "")[:10]
-        if created_str.startswith(month_prefix):
+        if created_str.startswith(active_month_prefix):
             month_ids.append(jid)
             monthly_rev += amt
         if created_str == today_str:
@@ -405,52 +406,50 @@ def render_overview(user):
     # --- UPDATE 01: CLICKABLE KPIs WITH ? TOOLTIPS ---
     k1, k2, k3, k4 = st.columns(4)
     with k1:
-        st.metric("Revenue This Month", f"₹ {monthly_rev:,.2f}", help="Total job value recorded in the current month within the active date range")
-        st.button("View Jobs", key="kpi_btn_mrev", use_container_width=True, on_click=_toggle_kpi_filter, args=("MONTHLY_REV",))
+        with st.container(border=True):
+            st.metric(active_month_label, f"₹ {monthly_rev:,.2f}", help=f"Total job value recorded in {active_month_prefix} within the active date range")
+            st.button("View Jobs", key="kpi_btn_mrev", use_container_width=True, on_click=_toggle_kpi_filter, args=("MONTHLY_REV",))
     with k2:
-        st.metric("Total Jobs Remaining", len(remaining_ids), help="Total open jobs currently active across the floor")
-        st.button("View Jobs", key="kpi_btn_rem", use_container_width=True, on_click=_toggle_kpi_filter, args=("REMAINING_JOBS",))
+        with st.container(border=True):
+            st.metric("Total Jobs Remaining", len(remaining_ids), help="Total open jobs currently active across the floor")
+            st.button("View Jobs", key="kpi_btn_rem", use_container_width=True, on_click=_toggle_kpi_filter, args=("REMAINING_JOBS",))
     with k3:
-        risk_in_scope = len(kpi_job_id_sets["AT_RISK"])
-        st.metric(
-            "At-Risk / Overdue",
-            risk_in_scope,
-            delta="Urgent" if risk_in_scope > 0 else "Normal",
-            delta_color="inverse" if risk_in_scope > 0 else "normal",
-            help="Jobs flagged as at-risk or approaching their deadline",
-        )
-        st.button("View Jobs", key="kpi_btn_risk", use_container_width=True, on_click=_toggle_kpi_filter, args=("AT_RISK",))
+        with st.container(border=True):
+            risk_in_scope = len(kpi_job_id_sets["AT_RISK"])
+            st.metric("At-Risk / Overdue", risk_in_scope, help="Jobs flagged as at-risk or approaching their deadline")
+            st.button("View Jobs", key="kpi_btn_risk", use_container_width=True, on_click=_toggle_kpi_filter, args=("AT_RISK",))
     with k4:
-        st.metric("Active Modules", len(stage_counts), help="Number of active workflow stages with unsettled jobs")
-        st.button("View Jobs", key="kpi_btn_mods", use_container_width=True, on_click=_toggle_kpi_filter, args=("ACTIVE_MODULES",))
+        with st.container(border=True):
+            st.metric("Active Modules", len(stage_counts), help="Number of active workflow stages with unsettled jobs")
+            st.button("View Jobs", key="kpi_btn_mods", use_container_width=True, on_click=_toggle_kpi_filter, args=("ACTIVE_MODULES",))
 
     p1, p2, p3 = st.columns(3)
     with p1:
-        st.metric("Open Value", f"₹ {open_value:,.2f}", help="Total amount of jobs not yet in Final Billing")
-        st.button("View Jobs", key="kpi_btn_oval", use_container_width=True, on_click=_toggle_kpi_filter, args=("OPEN_VALUE",))
+        with st.container(border=True):
+            st.metric("Open Value", f"₹ {open_value:,.2f}", help="Total amount of jobs not yet in Final Billing")
+            st.button("View Jobs", key="kpi_btn_oval", use_container_width=True, on_click=_toggle_kpi_filter, args=("OPEN_VALUE",))
     with p2:
-        st.metric("Open Orders", len(open_ids), help="Total number of jobs not yet in Final Billing")
-        st.button("View Jobs", key="kpi_btn_oord", use_container_width=True, on_click=_toggle_kpi_filter, args=("OPEN_ORDERS",))
+        with st.container(border=True):
+            st.metric("Open Orders", len(open_ids), help="Total number of jobs not yet in Final Billing")
+            st.button("View Jobs", key="kpi_btn_oord", use_container_width=True, on_click=_toggle_kpi_filter, args=("OPEN_ORDERS",))
     with p3:
-        st.metric(
-            "Over Due",
-            len(overdue_ids),
-            delta="Action Needed" if len(overdue_ids) > 0 else "On Track",
-            delta_color="inverse" if len(overdue_ids) > 0 else "normal",
-            help="Total number of jobs past their due date",
-        )
-        st.button("View Jobs", key="kpi_btn_odue", use_container_width=True, on_click=_toggle_kpi_filter, args=("OVER_DUE",))
+        with st.container(border=True):
+            st.metric("Over Due", len(overdue_ids), help="Total number of open jobs past their due date")
+            st.button("View Jobs", key="kpi_btn_odue", use_container_width=True, on_click=_toggle_kpi_filter, args=("OVER_DUE",))
 
     d1, d2, d3 = st.columns(3)
     with d1:
-        st.metric("Today`s Value", f"₹ {todays_value:,.2f}", help="Total amount of jobs whose intake is today")
-        st.button("View Jobs", key="kpi_btn_tval", use_container_width=True, on_click=_toggle_kpi_filter, args=("TODAY_VALUE",))
+        with st.container(border=True):
+            st.metric("Today`s Value", f"₹ {todays_value:,.2f}", help="Total amount of jobs whose intake is today")
+            st.button("View Jobs", key="kpi_btn_tval", use_container_width=True, on_click=_toggle_kpi_filter, args=("TODAY_VALUE",))
     with d2:
-        st.metric("Open Orders", len(today_ids), help="Total number of job intakes created today")
-        st.button("View Jobs", key="kpi_btn_tint", use_container_width=True, on_click=_toggle_kpi_filter, args=("TODAY_INTAKE",))
+        with st.container(border=True):
+            st.metric("Open Orders (Today)", len(today_ids), help="Total number of job intakes created today")
+            st.button("View Jobs", key="kpi_btn_tint", use_container_width=True, on_click=_toggle_kpi_filter, args=("TODAY_INTAKE",))
     with d3:
-        st.metric("Balance", f"₹ {balance_amount:,.2f}", help="Open Value minus Advance Payment received")
-        st.button("View Jobs", key="kpi_btn_bal", use_container_width=True, on_click=_toggle_kpi_filter, args=("BALANCE_OPEN",))
+        with st.container(border=True):
+            st.metric("Balance", f"₹ {balance_amount:,.2f}", help="Open Value minus Advance Payment received")
+            st.button("View Jobs", key="kpi_btn_bal", use_container_width=True, on_click=_toggle_kpi_filter, args=("BALANCE_OPEN",))
 
     st.markdown("---")
 
