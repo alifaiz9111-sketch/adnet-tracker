@@ -312,7 +312,7 @@ def render_overview(user):
         dashboard_jobs = list(all_raw_jobs)
         st.caption(f"Showing **All Dates** (**{len(dashboard_jobs)}** job(s)) — select Start & End Date and click **Apply Range** to filter the entire dashboard.")
 
-    final_billing_stages = {"BILLING_REVIEW", "CA_AUDIT", "SETTLED"}
+    closed_billing_stages = {"CA_AUDIT", "SETTLED"}
     today_str = str(date.today())
     active_month_prefix = end_str[:7] if st.session_state["ceo_date_filter_active"] else today_str[:7]
     active_month_label = (
@@ -345,7 +345,7 @@ def render_overview(user):
         paid_amt = paid_by_job.get(jid, 0.0)
         stage = (j.get("current_stage") or "DESIGN").upper()
         is_billed = bool(j.get("is_billed"))
-        is_open = (stage not in final_billing_stages) and not is_billed
+        is_open = (stage not in closed_billing_stages) and not is_billed
 
         if stage != "SETTLED":
             stage_counts[stage] = stage_counts.get(stage, 0) + 1
