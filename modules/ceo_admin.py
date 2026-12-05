@@ -312,11 +312,14 @@ def render_overview(user):
         dashboard_jobs = list(all_raw_jobs)
         st.caption(f"Showing **All Dates** (**{len(dashboard_jobs)}** job(s)) — select Start & End Date and click **Apply Range** to filter the entire dashboard.")
 
-final_billing_stages = {"BILLING_REVIEW", "CA_AUDIT", "SETTLED"}
+    final_billing_stages = {"BILLING_REVIEW", "CA_AUDIT", "SETTLED"}
     today_str = str(date.today())
     active_month_prefix = end_str[:7] if st.session_state["ceo_date_filter_active"] else today_str[:7]
-    active_month_label = f"Revenue ({active_month_prefix})" if st.session_state["ceo_date_filter_active"] else "Revenue This Month"
-
+    active_month_label = (
+        f"Revenue ({active_month_prefix})"
+        if st.session_state["ceo_date_filter_active"]
+        else "Revenue This Month"
+    )
     at_risk_list = get_at_risk_jobs() or []
     at_risk_ids = {j["job_id"] for j in at_risk_list if j.get("job_id") is not None}
 
