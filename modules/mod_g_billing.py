@@ -8,35 +8,12 @@ _NOCTURNE_25_CSS = """
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
     :root {
-        --n25-bg: #0F172A;
-        --n25-panel: #1E293B;
-        --n25-card: #111827;
-        --n25-border: #334155;
-        --n25-text: #E5E7EB;
-        --n25-text-strong: #F9FAFB;
-        --n25-muted: #94A3B8;
-        --n25-label: #CBD5E1;
-        --n25-blue: #2563EB;
-        --n25-info: #60A5FA;
-        --n25-green: #22C55E;
-        --n25-amber: #F59E0B;
-        --n25-red: #EF4444;
+        --n25-text-strong: #111827;
+        --n25-text: #1F2937;
+        --n25-muted: #4B5563;
+        --n25-label: #374151;
+        --n25-info: #2563EB;
         --n25-radius: 25px;
-    }
-
-    .stApp,
-    div[data-testid="stAppViewContainer"],
-    div[data-testid="stAppViewContainer"] .main,
-    div[data-testid="stHeader"] {
-        background-color: var(--n25-bg) !important;
-        color: var(--n25-text) !important;
-        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
-        font-size: 14px !important;
-    }
-
-    section[data-testid="stSidebar"] {
-        background-color: var(--n25-panel) !important;
-        border-right: 1px solid var(--n25-border) !important;
     }
 
     div[data-testid="stAppViewContainer"] .main p,
@@ -47,7 +24,7 @@ _NOCTURNE_25_CSS = """
     div[data-testid="stDialog"] span,
     div[data-testid="stDialog"] li,
     div[data-testid="stDialog"] div[data-testid="stMarkdownContainer"] p {
-        font-family: 'Inter', sans-serif !important;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
         font-size: 14px !important;
         line-height: 1.5 !important;
         color: var(--n25-text) !important;
@@ -86,24 +63,18 @@ _NOCTURNE_25_CSS = """
     div[data-testid="stDialog"] > div[role="dialog"] {
         width: min(92vw, 920px) !important;
         max-width: 920px !important;
-        background-color: var(--n25-card) !important;
-        border: 1px solid var(--n25-border) !important;
         border-radius: var(--n25-radius) !important;
-        padding: 14px 20px !important;
+        padding: 12px 18px !important;
     }
 
     div[data-testid="stVerticalBlockBorderWrapper"] > div,
     .n25-table-header {
-        background-color: var(--n25-card) !important;
-        border: 1px solid var(--n25-border) !important;
         border-radius: var(--n25-radius) !important;
     }
 
     div[data-baseweb="input"] > div,
     div[data-baseweb="select"] > div,
     textarea {
-        background-color: var(--n25-panel) !important;
-        border-color: var(--n25-border) !important;
         border-radius: var(--n25-radius) !important;
         color: var(--n25-text-strong) !important;
         font-size: 14px !important;
@@ -117,17 +88,9 @@ _NOCTURNE_25_CSS = """
 
     .main button,
     div[data-testid="stDialog"] button {
-        background-color: var(--n25-panel) !important;
-        color: var(--n25-text-strong) !important;
-        border: 1px solid var(--n25-border) !important;
         border-radius: var(--n25-radius) !important;
         font-size: 14px !important;
-    }
-
-    .main button[kind="primary"],
-    div[data-testid="stDialog"] button[kind="primary"] {
-        background-color: var(--n25-blue) !important;
-        border-color: var(--n25-blue) !important;
+        color: var(--n25-text-strong) !important;
     }
 
     div[data-testid="stAppViewContainer"] .main button[kind="primary"] p,
@@ -194,7 +157,6 @@ _NOCTURNE_25_CSS = """
     .n25-divider {
         margin: 8px 0 12px 0;
         border: none;
-        border-top: 1px solid var(--n25-border);
     }
     </style>
 """
