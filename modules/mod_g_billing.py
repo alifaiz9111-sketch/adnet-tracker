@@ -578,8 +578,8 @@ def render(user):
             gst_bills = [
                 j for j in all_jobs
                 if (j.get("billing_type") or "").upper() == "GST"
+                and (j.get("current_stage") or "").upper() in {"CA_AUDIT", "SETTLED"}
             ]
-
             if not gst_bills:
                 st.info("No GST bills assigned for CA.")
             else:
